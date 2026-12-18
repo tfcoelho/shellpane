@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Shellpane</AssemblyName>
+    <RootNamespace>Shellpane.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/shellpane.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+  <!-- dotnet publish -r win-x64: one Shellpane.exe with the .NET runtime inside, nothing to install. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.2.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Shellpane.Core/Shellpane.Core.csproj" />
+    <!-- In development builds shellpane-askpass lands next to Shellpane. A release publishes it on its own
+         (Native AOT on Windows) into the same folder: see build.ps1. -->
+    <ProjectReference Include="../Shellpane.Askpass/Shellpane.Askpass.csproj" Condition="'$(RuntimeIdentifier)' == ''" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Shellpane.App.Tests" />
+  </ItemGroup>
+</Project>

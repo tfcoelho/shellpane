@@ -1,0 +1,55 @@
+name: Windows app
+
+# Builds and tests the Windows version (windows/), and attaches a ready-to-run zip to each run:
+# Actions › this workflow › a run › Artifacts › Shellpane-windows-x64.
+on:
+  push:
+    branches: [windows]
+    paths: ["windows/**", "db/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", "db/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AVALONIA_TELEMETRY_OPTOUT: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  test-linux:
+    name: Tests (Linux, against a real sshd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: OpenSSH server for the end-to-end tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server openssh-sftp-server
+          sudo mkdir -p /run/sshd
+      - name: Test
+        run: dotnet test windows/Shellpane.Windows.sln --logger "console;verbosity=normal"
+
+  build-windows:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Test
+        run: dotnet test windows/Shellpane.Windows.sln --logger "console;verbosity=normal"
+      - name: Build Shellpane-windows-x64.zip
+        shell: pwsh
+        run: ./windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shellpane-windows-x64
+          path: windows/dist/Shellpane/
+          if-no-files-found: error

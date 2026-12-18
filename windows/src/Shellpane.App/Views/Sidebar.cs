@@ -1,0 +1,331 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Shellpane.App.Services;
+using Shellpane.App.Theme;
+using Shellpane.Core.Storage;
+
+namespace Shellpane.App.Views;
+
+/// <summary>What the sidebar asks the window to do.</summary>
+public interface ISidebarHost
+{
+    AppServices App { get; }
+    Task OpenLocalAsync(string path, bool newTab = false);
+    Task OpenFavoriteAsync(Favorite favorite, string? path = null, bool newTab = false);
+    Task OpenAliasAsync(string alias, string? path = null, bool newTab = false);
+    Task OpenBookmarkAsync(Bookmark bookmark, bool newTab = false);
+    void EditServer(Favorite? favorite, string? alias = null);
+    void OpenSynclet(Synclet synclet);
+}
+
+/// <summary>This PC, Favorite Folders, Servers (in groups), SSH config hosts and saved syncs.</summary>
+public sealed class Sidebar : UserControl
+{
+    readonly ISidebarHost _host;
+    readonly StackPanel _stack = new() { Margin = new Thickness(6, 8, 6, 12) };
+
+    public Sidebar(ISidebarHost host)
+    {
+        _host = host;
+        var scroll = new ScrollViewer { Content = _stack, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Content = scroll;
+        this.Res(BackgroundProperty, "SpSurface");
+        Refresh();
+        host.App.SavedItemsChanged += Refresh;
+        host.App.Connections.Changed += Refresh;
+    }
+
+    AppServices App => _host.App;
+
+    public void Refresh()
+    {
+        _stack.Children.Clear();
+        ThisPC();
+        Bookmarks();
+        Servers();
+        ConfigHosts();
+        Syncs();
+    }
+
+    // Sections
+
+    void Header(string title, Control? accessory = null)
+    {
+        var text = new TextBlock { Text = title.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        text.Res(TextBlock.ForegroundProperty, "SpTextMuted");
+        var dock = new DockPanel { Margin = new Thickness(8, _stack.Children.Count == 0 ? 0 : 14, 2, 4) };
+        if (accessory != null) { DockPanel.SetDock(accessory, Dock.Right); dock.Children.Add(accessory); }
+        dock.Children.Add(text);
+        _stack.Children.Add(dock);
+    }
+
+    Button Row(string label, string icon, string? colour, Func<bool, Task>? open, string? tip = null, bool connected = false,
+               ContextMenu? menu = null, double indent = 0, string? iconKey = null)
+    {
+        var content = new DockPanel();
+        var glyph = Icons.Make(icon, 15);
+        if (colour != null && colour != "none") glyph.Res(PathIcon.ForegroundProperty, Palette.ConnectionKey(colour));
+        else glyph.Res(PathIcon.ForegroundProperty, iconKey ?? "SpAccentText");
+        glyph.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(glyph, Dock.Left);
+        content.Children.Add(glyph);
+        if (connected)
+        {
+            var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
+            dot.Res(Avalonia.Controls.Shapes.Shape.FillProperty, "SpSuccess");
+            ToolTip.SetTip(dot, "Connected");
+            DockPanel.SetDock(dot, Dock.Right);
+            content.Children.Add(dot);
+        }
+        content.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 13 });
+        var b = new Button
+        {
+            Content = content,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(8 + indent, 4, 6, 4),
+            Focusable = false,
+            ContextMenu = menu,
+        };
+        if (tip != null) ToolTip.SetTip(b, tip);
+        if (open != null)
+        {
+            b.Click += async (_, _) => await open(false);
+            b.AddHandler(PointerReleasedEvent, async (_, e) =>
+            {
+                if (e.InitialPressMouseButton == MouseButton.Middle) await open(true);  // middle click: a new tab
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        }
+        _stack.Children.Add(b);
+        return b;
+    }
+
+    static ContextMenu Menu(params (string Header, Action? Action)[] items)
+    {
+        var menu = new ContextMenu();
+        var list = new List<Control>();
+        foreach (var (header, action) in items)
+        {
+            if (header == "-") { list.Add(new Separator()); continue; }
+            var m = new MenuItem { Header = header, IsEnabled = action != null };
+            if (action != null) m.Click += (_, _) => action();
+            list.Add(m);
+        }
+        menu.ItemsSource = list;
+        return menu;
+    }
+
+    void ThisPC()
+    {
+        Header("This PC");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Row("Home", Icons.Home, null, n => _host.OpenLocalAsync(home, n), home);
+        foreach (var (name, folder, icon) in new[]
+                 {
+                     ("Desktop", Environment.SpecialFolder.DesktopDirectory, Icons.Desktop),
+                     ("Documents", Environment.SpecialFolder.MyDocuments, Icons.Document),
+                 })
+        {
+            var p = Environment.GetFolderPath(folder);
+            if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) Row(name, icon, null, n => _host.OpenLocalAsync(p, n), p);
+        }
+        var downloads = Path.Combine(home, "Downloads");
+        if (Directory.Exists(downloads)) Row("Downloads", Icons.Download, null, n => _host.OpenLocalAsync(downloads, n), downloads);
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                string label;
+                try { label = d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})" : d.Name.TrimEnd('\\'); }
+                catch { label = d.Name; }
+                var root = d.Name;
+                Row(label, Icons.Drive, null, n => _host.OpenLocalAsync(root, n), root);
+            }
+        }
+        else Row("/", Icons.Drive, null, n => _host.OpenLocalAsync("/", n));
+    }
+
+    void Bookmarks()
+    {
+        List<Bookmark> marks;
+        try { marks = App.Bookmarks.All(); } catch { marks = []; }
+        if (marks.Count == 0) return;
+        Header("Favorite Folders");
+        var favorites = SafeFavorites().ToDictionary(f => f.Id);
+        foreach (var b in marks)
+        {
+            string? colour = b.Colour;
+            string where;
+            switch (b.Place)
+            {
+                case Place.Server s when favorites.TryGetValue(s.FavoriteId, out var f):
+                    colour ??= f.Colour;
+                    where = $"{f.Name}: {b.Path}";
+                    break;
+                case Place.Alias a:
+                    where = $"{a.SshAlias}: {b.Path}";
+                    break;
+                default:
+                    where = b.Path.Length == 0 ? "This PC" : b.Path;
+                    break;
+            }
+            var bookmark = b;
+            Row(b.Name, Icons.ForName(b.Icon, Icons.Folder), colour, n => _host.OpenBookmarkAsync(bookmark, n), where,
+                menu: Menu(
+                    ("Open in New Tab", () => _ = _host.OpenBookmarkAsync(bookmark, true)),
+                    ("Rename…", () => _ = RenameBookmarkAsync(bookmark)),
+                    ("-", null),
+                    ("Remove from Favorite Folders", () => { App.Bookmarks.Delete(bookmark.Id); App.NotifySavedItemsChanged(); })));
+        }
+    }
+
+    async Task RenameBookmarkAsync(Bookmark b)
+    {
+        var name = await Dialogs.Dialogs.AskAsync("Rename favorite folder", "Name in the sidebar:", b.Name, "Rename",
+            n => string.IsNullOrWhiteSpace(n) ? "" : null);
+        if (name == null) return;
+        App.Bookmarks.Rename(b.Id, name);
+        App.NotifySavedItemsChanged();
+    }
+
+    List<Favorite> SafeFavorites()
+    {
+        try { return App.Favorites.All(); } catch { return []; }
+    }
+
+    void Servers()
+    {
+        var add = Icons.Button(Icons.Plus, "Add a server", () => { }, 12);
+        add.Padding = new Thickness(4);
+        add.ContextMenu = Menu(("Add Server…", () => _host.EditServer(null)), ("New Group…", () => _ = NewGroupAsync()));
+        add.Click += (_, _) => add.ContextMenu.Open(add);
+        Header("Servers", add);
+        var favorites = SafeFavorites();
+        List<FavoriteGroup> groups;
+        try { groups = App.Groups.All(); } catch { groups = []; }
+        if (favorites.Count == 0 && groups.Count == 0)
+        {
+            var hint = new TextBlock
+            {
+                Text = "Add a server with +, or pick a host from your SSH config below.", TextWrapping = TextWrapping.Wrap, FontSize = 12,
+                Margin = new Thickness(8, 2, 8, 4),
+            };
+            hint.Res(TextBlock.ForegroundProperty, "SpTextMuted");
+            _stack.Children.Add(hint);
+        }
+        foreach (var f in favorites.Where(f => f.GroupId == null)) ServerRow(f, groups, 0);
+        foreach (var g in groups)
+        {
+            var group = g;
+            var members = favorites.Where(f => f.GroupId == g.Id).ToList();
+            Row(g.Name, Icons.Folder, null, null, $"{members.Count} server{(members.Count == 1 ? "" : "s")}", iconKey: "SpTextMuted",
+                menu: Menu(("Rename Group…", () => _ = RenameGroupAsync(group)), ("Delete Group", () => _ = DeleteGroupAsync(group))));
+            foreach (var f in members) ServerRow(f, groups, 14);
+        }
+    }
+
+    void ServerRow(Favorite f, List<FavoriteGroup> groups, double indent)
+    {
+        var fav = f;
+        var connected = App.Connections.IsConnected(f.Id);
+        var moveItems = new List<(string, Action?)> { ("Move to: No Group", fav.GroupId == null ? null : () => MoveTo(fav, null)) };
+        moveItems.AddRange(groups.Select(g => ($"Move to: {g.Name}", fav.GroupId == g.Id ? null : (Action?)(() => MoveTo(fav, g.Id)))));
+        var items = new List<(string, Action?)>
+        {
+            ("Connect", () => _ = _host.OpenFavoriteAsync(fav)),
+            ("Connect in New Tab", () => _ = _host.OpenFavoriteAsync(fav, newTab: true)),
+            ("Edit…", () => _host.EditServer(fav)),
+            ("Disconnect", connected ? () => App.Connections.Disconnect(fav.Id) : null),
+            ("-", null),
+        };
+        items.AddRange(moveItems);
+        items.Add(("-", null));
+        items.Add(("Delete…", () => _ = DeleteServerAsync(fav)));
+        Row(f.Name, Icons.ForName(f.Icon, Icons.Server), f.Colour, n => _host.OpenFavoriteAsync(fav, null, n), f.Subtitle,
+            connected, Menu(items.ToArray()), indent);
+    }
+
+    void MoveTo(Favorite f, string? group)
+    {
+        App.Groups.Move(f.Id, group);
+        App.NotifySavedItemsChanged();
+    }
+
+    async Task DeleteServerAsync(Favorite f)
+    {
+        if (!await Dialogs.Dialogs.ConfirmAsync($"Delete “{f.Name}”?", "Its saved password and favorite folders go too. Files on the server aren't touched.", "Delete", danger: true))
+            return;
+        App.Connections.Disconnect(f.Id);
+        if (f.KeychainRef != null) { try { App.Secrets.Delete(f.KeychainRef); } catch { } }
+        App.Favorites.Delete(f.Id);
+        App.NotifySavedItemsChanged();
+    }
+
+    async Task NewGroupAsync()
+    {
+        var name = await Dialogs.Dialogs.AskAsync("New group", "Groups keep servers together in the sidebar.", "", "Create", n => string.IsNullOrWhiteSpace(n) ? "" : null);
+        if (name == null) return;
+        App.Groups.Create(name);
+        App.NotifySavedItemsChanged();
+    }
+
+    async Task RenameGroupAsync(FavoriteGroup g)
+    {
+        var name = await Dialogs.Dialogs.AskAsync("Rename group", "", g.Name, "Rename", n => string.IsNullOrWhiteSpace(n) ? "" : null);
+        if (name == null) return;
+        App.Groups.Rename(g.Id, name);
+        App.NotifySavedItemsChanged();
+    }
+
+    async Task DeleteGroupAsync(FavoriteGroup g)
+    {
+        if (!await Dialogs.Dialogs.ConfirmAsync($"Delete the group “{g.Name}”?", "Its servers stay, outside any group.", "Delete Group")) return;
+        App.Groups.Delete(g.Id);
+        App.NotifySavedItemsChanged();
+    }
+
+    void ConfigHosts()
+    {
+        var saved = SafeFavorites().Where(f => f.SshAlias != null && f.Host == null && f.Username == null && f.Port == null)
+                                   .Select(f => f.SshAlias!).ToHashSet();
+        var hosts = App.SshConfigHosts().Where(h => !saved.Contains(h)).ToList();
+        if (hosts.Count == 0) return;
+        Header("SSH Config");
+        var appearances = SafeAppearances();
+        foreach (var h in hosts)
+        {
+            var alias = h;
+            appearances.TryGetValue(AppearanceKey.Host(h), out var look);
+            var connected = App.Connections.IsConnected("adhoc:" + h + ":0");
+            Row(h, Icons.ForName(look?.Icon, Icons.Server), look?.Colour, n => _host.OpenAliasAsync(alias, null, n), $"Host {h} in ~/.ssh/config", connected,
+                Menu(("Connect", () => _ = _host.OpenAliasAsync(alias)),
+                     ("Connect in New Tab", () => _ = _host.OpenAliasAsync(alias, newTab: true)),
+                     ("Save as Server…", () => _host.EditServer(null, alias))));
+        }
+    }
+
+    Dictionary<string, Appearance> SafeAppearances()
+    {
+        try { return App.Appearances.All(); } catch { return []; }
+    }
+
+    void Syncs()
+    {
+        List<Synclet> syncs;
+        try { syncs = App.Synclets.All(); } catch { syncs = []; }
+        if (syncs.Count == 0) return;
+        Header("Syncs");
+        foreach (var s in syncs)
+        {
+            var synclet = s;
+            Row(s.Name, Icons.Sync, null, _ => { _host.OpenSynclet(synclet); return Task.CompletedTask; }, $"{s.LeftPath} ⇄ {s.RightPath}",
+                menu: Menu(("Open…", () => _host.OpenSynclet(synclet)),
+                           ("Delete", () => { App.Synclets.Delete(synclet.Id); App.NotifySavedItemsChanged(); })));
+        }
+    }
+}
