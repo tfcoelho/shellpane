@@ -14,14 +14,12 @@ public static class CrashGuard
 
     static DateTime _lastShown;
 
-    public static void Install()
+    static bool _enabled, _hooked;
+
+    /// <summary>From Main, before Avalonia starts: background errors are logged from here on.</summary>
+    public static void Enable()
     {
-        Dispatcher.UIThread.UnhandledException += (_, e) =>
-        {
-            Log("UI", e.Exception);
-            e.Handled = true;  // keep the app running
-            Tell(e.Exception);
-        };
+        _enabled = true;
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             Log("background task", e.Exception);
@@ -31,6 +29,19 @@ public static class CrashGuard
         {
             // Past saving at this point (a background thread failed), but at least it's on record.
             if (e.ExceptionObject is Exception ex) Log(e.IsTerminating ? "fatal" : "background thread", ex);
+        };
+    }
+
+    /// <summary>From App.Initialize, once Avalonia is set up: errors on the UI thread are caught and the app keeps running.</summary>
+    public static void InstallDispatcherHook()
+    {
+        if (!_enabled || _hooked) return;
+        _hooked = true;
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            Log("UI", e.Exception);
+            e.Handled = true;  // keep the app running
+            Tell(e.Exception);
         };
     }
 

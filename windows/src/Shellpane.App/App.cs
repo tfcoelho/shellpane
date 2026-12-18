@@ -14,6 +14,7 @@ public sealed class App : Application
     public override void Initialize()
     {
         StartupTrace.Mark("App.Initialize: Avalonia is up");
+        CrashGuard.InstallDispatcherHook();
         Name = "Shellpane";
         var fluent = new FluentTheme();
         // The brand teal as Fluent's accent (selection, default buttons, focus), in both appearances.
