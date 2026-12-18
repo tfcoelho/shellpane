@@ -49,12 +49,14 @@ public class MainWindowTests
         w.Close();
     }
 
+    static void Click(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
     [AvaloniaFact]
-    public async Task KeyboardCommandsWork()
+    public async Task FileExplorerKeysWork()
     {
         var root = Sample();
         var other = Ui.TempDir();
-        var (w, _) = Open();
+        var (w, app) = Open();
         var left = w.ActivePane;
         var right = w.Area.Ordered.Last();
         await left.NavigateAsync(Location.ThisPC, root);
@@ -62,7 +64,7 @@ public class MainWindowTests
         left.FocusList();
         await Ui.Until(() => left.Rows.Count > 0);
 
-        // Enter opens a folder, Backspace comes back to it.
+        // Enter opens a folder; Backspace goes back, as in Explorer, landing on the folder you came from.
         left.Select("src");
         w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         await Ui.Until(() => left.CurrentPath.EndsWith("src"));
@@ -71,44 +73,57 @@ public class MainWindowTests
         await Ui.Until(() => left.CurrentPath == root);
         Assert.Equal("src", (left.Grid.SelectedItem as FileRow)?.Name);
 
-        // F7 asks for a name and makes the folder.
-        Action<DialogWindow> answer = d =>
-        {
-            var box = d.GetVisualDescendants().OfType<TextBox>().First();
-            box.Text = "assets";
-            d.DefaultButton!.Command?.Execute(null);
-            d.DefaultButton!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        };
-        Dialogs.Dialogs.Showing += answer;
-        w.KeyPressQwerty(PhysicalKey.F7, RawInputModifiers.None);
-        await Ui.Until(() => Directory.Exists(Path.Combine(root, "assets")), what: "the new folder");
+        // Ctrl+Shift+N makes "New folder" and puts its name in edit mode; typing and Enter rename it.
+        w.KeyPressQwerty(PhysicalKey.N, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Ui.Until(() => left.Grid.GetVisualDescendants().OfType<TextBox>().Any(t => t.IsFocused), what: "the name to become editable");
+        Assert.True(Directory.Exists(Path.Combine(root, "New folder")));
+        var box = left.Grid.GetVisualDescendants().OfType<TextBox>().First(t => t.IsFocused);
+        Assert.Equal("New folder", box.Text);
+        box.Text = "assets";
+        w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await Ui.Until(() => Directory.Exists(Path.Combine(root, "assets")), what: "the rename");
         await Ui.Until(() => left.Rows.Any(r => r.Name == "assets"));
-        Dialogs.Dialogs.Showing -= answer;
 
-        // Space marks and moves down; F5 copies the marked files to the other pane.
-        left.Select("package.json");
-        w.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
-        w.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
-        await Ui.Settle();
-        Assert.Equal(["package.json", "photo 2.jpg"], left.Rows.Where(r => r.IsMarked).Select(r => r.Name));
-        Action<DialogWindow> confirm = d => d.DefaultButton!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        Dialogs.Dialogs.Showing += confirm;
-        w.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
-        await Ui.Until(() => File.Exists(Path.Combine(other, "photo 2.jpg")) && File.Exists(Path.Combine(other, "package.json")), what: "the copy");
-        Dialogs.Dialogs.Showing -= confirm;
-        await Ui.Until(() => right.Rows.Count == 2, what: "the other pane to reload");
-        Assert.DoesNotContain(left.Rows, r => r.IsMarked);
-
-        // "/" filters, Esc clears it.
+        // F2 renames in place too, with only the name (not the extension) selected.
         left.FocusList();
-        w.KeyPressQwerty(PhysicalKey.Slash, RawInputModifiers.None);
-        w.KeyTextInput("photo");
-        await Ui.Until(() => left.Rows.Count == 2, what: "the filter");
-        Assert.All(left.Rows, r => Assert.Contains("photo", r.Name));
-        w.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-        await Ui.Until(() => left.Rows.Count > 2, what: "the filter to clear");
+        left.Select("package.json");
+        await Ui.Settle();
+        w.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
+        await Ui.Until(() => left.Grid.GetVisualDescendants().OfType<TextBox>().Any(t => t.IsFocused), what: "F2 rename");
+        box = left.Grid.GetVisualDescendants().OfType<TextBox>().First(t => t.IsFocused);
+        Assert.Equal("package", box.SelectedText);
+        w.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);  // Esc cancels: nothing renamed
+        await Ui.Settle();
+        Assert.True(File.Exists(Path.Combine(root, "package.json")));
+
+        // Ctrl+C here, Ctrl+V in the other pane copies.
+        left.FocusList();
+        left.Select("photo 2.jpg");
+        await Ui.Settle();
+        w.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.Control);
+        await Ui.Settle();
+        w.PaneActivated(right);
+        right.FocusList();
+        w.KeyPressQwerty(PhysicalKey.V, RawInputModifiers.Control);
+        await Ui.Until(() => File.Exists(Path.Combine(other, "photo 2.jpg")), what: "the paste");
+
+        // F5 refreshes: a file added behind Shellpane's back appears.
+        File.WriteAllText(Path.Combine(other, "late.txt"), "x");
+        right.FocusList();
+        w.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
+        await Ui.Until(() => right.Rows.Any(r => r.Name == "late.txt"), what: "F5 refresh");
+
+        // Ctrl+X then Ctrl+V moves.
+        right.Select("late.txt");
+        w.KeyPressQwerty(PhysicalKey.X, RawInputModifiers.Control);
+        await Ui.Settle();
+        w.PaneActivated(left);
+        left.FocusList();
+        w.KeyPressQwerty(PhysicalKey.V, RawInputModifiers.Control);
+        await Ui.Until(() => File.Exists(Path.Combine(root, "late.txt")) && !File.Exists(Path.Combine(other, "late.txt")), what: "the move");
 
         // Ctrl+H shows hidden files.
+        left.FocusList();
         w.KeyPressQwerty(PhysicalKey.H, RawInputModifiers.Control);
         await Ui.Until(() => left.Rows.Any(r => r.Name == ".env"), what: "hidden files");
         w.KeyPressQwerty(PhysicalKey.H, RawInputModifiers.Control);
@@ -122,6 +137,68 @@ public class MainWindowTests
         w.KeyPressQwerty(PhysicalKey.W, RawInputModifiers.Control);
         await Ui.Settle();
         Assert.Equal(2, w.Area.Layout.PaneIds.Count);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task CommanderKeysWorkWhenChosen()
+    {
+        var root = Sample();
+        var other = Ui.TempDir();
+        var (w, app) = Open();
+        app.CommanderKeys = true;
+        var left = w.ActivePane;
+        var right = w.Area.Ordered.Last();
+        await left.NavigateAsync(Location.ThisPC, root);
+        await right.NavigateAsync(Location.ThisPC, other);
+        left.FocusList();
+        await Ui.Until(() => left.Rows.Count > 0);
+
+        // Space marks and moves down; F5 copies the marked files to the other pane.
+        left.Select("package.json");
+        w.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+        w.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+        await Ui.Settle();
+        Assert.Equal(["package.json", "photo 2.jpg"], left.Rows.Where(r => r.IsMarked).Select(r => r.Name));
+        Action<DialogWindow> confirm = d => Avalonia.Threading.Dispatcher.UIThread.Post(() => Click(d.DefaultButton!));
+        Dialogs.Dialogs.Showing += confirm;
+        w.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
+        await Ui.Until(() => File.Exists(Path.Combine(other, "photo 2.jpg")) && File.Exists(Path.Combine(other, "package.json")), what: "the copy");
+        Dialogs.Dialogs.Showing -= confirm;
+        await Ui.Until(() => right.Rows.Count == 2, what: "the other pane to reload");
+        Assert.DoesNotContain(left.Rows, r => r.IsMarked);
+
+        // F7 makes a folder; "/" filters and Esc clears it; Backspace goes up.
+        w.KeyPressQwerty(PhysicalKey.F7, RawInputModifiers.None);
+        await Ui.Until(() => Directory.Exists(Path.Combine(root, "New folder")), what: "F7");
+        w.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        left.FocusList();
+        w.KeyPressQwerty(PhysicalKey.Slash, RawInputModifiers.None);
+        w.KeyTextInput("photo");
+        await Ui.Until(() => left.Rows.Count == 2, what: "the filter");
+        w.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Ui.Until(() => left.Rows.Count > 2, what: "the filter to clear");
+        left.FocusList();
+        w.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+        await Ui.Until(() => left.CurrentPath == Path.GetDirectoryName(root), what: "Backspace up");
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TheAddressBarShowsThePathAsClickableParts()
+    {
+        var root = Sample();
+        var (w, _) = Open();
+        var pane = w.ActivePane;
+        await pane.NavigateAsync(Location.ThisPC, Path.Combine(root, "src"));
+        var crumbs = pane.Crumbs();
+        Assert.Equal("src", crumbs[^1].Label);
+        Assert.Equal(Path.Combine(root, "src"), crumbs[^1].Path);
+        Assert.Equal(root, crumbs[^2].Path);
+        // Clicking a part goes there.
+        var button = pane.GetVisualDescendants().OfType<Button>().First(b => b.Content is TextBlock { Text: var t } && t == Path.GetFileName(root));
+        Click(button);
+        await Ui.Until(() => pane.CurrentPath == root, what: "the breadcrumb");
         w.Close();
     }
 

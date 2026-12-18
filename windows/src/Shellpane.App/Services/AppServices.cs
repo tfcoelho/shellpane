@@ -75,6 +75,13 @@ public sealed class AppServices
         set => Settings.Set("show_hidden", value);
     }
 
+    /// <summary>Commander keys (F5 copy, F6 move, F7 new folder, F8 delete, Space marks) instead of File Explorer's.</summary>
+    public bool CommanderKeys
+    {
+        get => Settings.Get("keyboard", "explorer") == "commander";
+        set => Settings.Set("keyboard", value ? "commander" : "explorer");
+    }
+
     public int ParallelTransfers => Math.Clamp(Settings.Get("parallel_per_session", 3), 1, 8);
 
     public void ApplyBandwidth()

@@ -48,11 +48,11 @@ public class NewFeatureTests
         // On the first tab (the project folder): add it, then open Docs from the list in that tab.
         var menu = pane.TabMenu(0);
         var items = menu.ItemsSource!.Cast<object?>().ToList();
-        Click(Entry(items, "Add to Favorite Folders"));
+        Click(Entry(items, "Add to Favorites"));
         await Ui.Until(() => app.Bookmarks.All().Count == 2, what: "the new favorite");
         var again = pane.TabMenu(0).ItemsSource!.Cast<object?>().ToList();
-        Assert.Contains(again, i => i is MenuItem { Header: "Remove from Favorite Folders" });
-        var favorites = Entry(again, "Favorite Folders").ItemsSource!.Cast<object?>().ToList();
+        Assert.Contains(again, i => i is MenuItem { Header: "Remove from Favorites" });
+        var favorites = Entry(again, "Favorites").ItemsSource!.Cast<object?>().ToList();
         Assert.Equal(["Docs", Path.GetFileName(root)], favorites.OfType<MenuItem>().Select(m => m.Header as string));
         Click(Entry(favorites, "Docs"));
         await Ui.Until(() => pane.CurrentPath == Path.Combine(root, "docs") && pane.CurrentTabIndex == 0, what: "Docs in the first tab");
@@ -102,11 +102,12 @@ public class NewFeatureTests
         await other.NavigateAsync(Location.ThisPC, dest);
         pane.FocusList();
         pane.Select("report.md");
-        Action<DialogWindow> ok = d => Click(d.DefaultButton!);
-        Dialogs.Dialogs.Showing += ok;
-        w.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
+        w.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.Control);
+        await Ui.Settle();
+        w.PaneActivated(other);
+        await other.PasteFromBarAsync();
         await Ui.Until(() => File.Exists(Path.Combine(dest, "report.md")), what: "the copy of a search result");
-        Dialogs.Dialogs.Showing -= ok;
+        w.PaneActivated(pane);
 
         // Esc goes back to the folder's listing.
         pane.FocusList();
@@ -139,7 +140,7 @@ public class NewFeatureTests
         Ui.Shot(w, "shares-sidebar");
         var sidebar = w.GetVisualDescendants().OfType<Sidebar>().First();
         Assert.Contains(sidebar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "media on nas (Z:)");
-        Assert.Contains(sidebar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "NETWORK SHARES");
+        Assert.Contains(sidebar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Network");
 
         // Map a share that needs a login: the dialog asks for one, then connects.
         DialogWindow? dialog = null;

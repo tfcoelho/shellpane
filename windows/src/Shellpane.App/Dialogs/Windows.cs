@@ -259,13 +259,18 @@ public sealed class SyncWindow : Window
 
 public sealed class SettingsWindow : DialogWindow
 {
-    public SettingsWindow(AppServices app) : base("Settings", null, width: 480)
+    public SettingsWindow(AppServices app) : base("Options", null, width: 480)
     {
+        var keys = new ComboBox
+        {
+            ItemsSource = new[] { "File Explorer (F5 refresh, F2 rename, Ctrl+Shift+N new folder)", "Commander (F5 copy, F6 move, F7 new folder, F8 delete, Space marks)" },
+            SelectedIndex = app.CommanderKeys ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
         var s = app.Settings;
         var up = new NumericUpDown { Minimum = 0, Maximum = 10_000_000, Increment = 100, Value = s.Get("bandwidth_up_kbps", 0), FormatString = "0" };
         var down = new NumericUpDown { Minimum = 0, Maximum = 10_000_000, Increment = 100, Value = s.Get("bandwidth_down_kbps", 0), FormatString = "0" };
         var parallel = new NumericUpDown { Minimum = 1, Maximum = 8, Value = s.Get("parallel_per_session", 3), FormatString = "0" };
-        var hidden = new CheckBox { Content = "Show hidden files", IsChecked = app.ShowHidden };
+        var hidden = new CheckBox { Content = "Show hidden files, folders and drives", IsChecked = app.ShowHidden };
         var terminals = Enum.GetValues<Services.Launcher.Terminal>();
         var terminal = new ComboBox { ItemsSource = terminals.Select(Services.Launcher.Title).ToList(), SelectedIndex = (int)Services.Launcher.Parse(s.Get<string?>("windows_terminal", null)), HorizontalAlignment = HorizontalAlignment.Stretch };
         var editor = new TextBox { Text = s.Get<string?>("default_editor", null) ?? "", Watermark = "Windows' default app for each file type" };
@@ -274,6 +279,7 @@ public sealed class SettingsWindow : DialogWindow
         AddContent(Dialogs.Field("Files copied at once", parallel));
         AddContent(Dialogs.Field("Terminal", terminal, "Open in Terminal uses this. Windows Terminal falls back to PowerShell when it isn't installed."));
         AddContent(Dialogs.Field("Editor for F4 (path to an .exe)", editor, @"For example C:\Program Files\Microsoft VS Code\Code.exe"));
+        AddContent(Dialogs.Field("Keyboard", keys, "Most shortcuts are the same either way: Enter, F2, Delete, Ctrl+C/X/V, Ctrl+F, Alt+Enter."));
         AddContent(hidden);
         AddContent(new TextBlock
         {
@@ -289,6 +295,7 @@ public sealed class SettingsWindow : DialogWindow
             s.Set("windows_terminal", terminals[Math.Max(0, terminal.SelectedIndex)].ToString());
             s.Set<string?>("default_editor", string.IsNullOrWhiteSpace(editor.Text) ? null : editor.Text.Trim().Trim('"'));
             app.ShowHidden = hidden.IsChecked == true;
+            app.CommanderKeys = keys.SelectedIndex == 1;
             app.ApplyBandwidth();
             Close("saved");
         }, isDefault: true);

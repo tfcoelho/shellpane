@@ -154,6 +154,12 @@ public static class Format
         return v < 10 ? $"{v:0.#} {units[u]}" : $"{v:0} {units[u]}";
     }
 
+    /// <summary>File Explorer's Size column: whole kilobytes, rounded up ("1 KB", "45,213 KB").</summary>
+    public static string ExplorerSize(ulong bytes) => bytes == 0 ? "0 KB" : $"{Math.Ceiling(bytes / 1024.0):N0} KB";
+
+    /// <summary>File Explorer's Date modified column: the short date and time in Windows' format.</summary>
+    public static string ExplorerDate(DateTimeOffset? d) => d is DateTimeOffset date ? date.ToLocalTime().ToString("g") : "";
+
     public static string Date(DateTimeOffset? d)
     {
         if (d is not DateTimeOffset date) return "";

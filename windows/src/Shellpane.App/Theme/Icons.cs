@@ -62,11 +62,78 @@ public static class Icons
     public static string ForName(string? name, string fallback) =>
         Choices.FirstOrDefault(c => c.Name == name).Path ?? fallback;
 
-    public static PathIcon Make(string data, double size = 16, string? brushKey = null)
+    /// <summary>
+    /// Windows' own icon font for the same symbols (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10),
+    /// so toolbars look like File Explorer's. Used on Windows; elsewhere the vector paths above.
+    /// </summary>
+    static readonly Dictionary<string, string> Glyphs = new()
     {
-        var icon = new PathIcon { Data = StreamGeometry.Parse(data), Width = size, Height = size };
-        if (brushKey != null) icon.Res(PathIcon.ForegroundProperty, brushKey);
+        [Back] = "\uE72B", [Forward] = "\uE72A", [Up] = "\uE74A", [Refresh] = "\uE72C", [Plus] = "\uE710", [Close] = "\uE711",
+        [Search] = "\uE721", [Filter] = "\uE71C", [Star] = "\uE734", [Home] = "\uE80F", [Folder] = "\uE8B7", [Sync] = "\uE895",
+        [Terminal] = "\uE756", [Info] = "\uE946", [Pause] = "\uE769", [Play] = "\uE768", [Split] = "\uE89F", [Server] = "\uE968",
+        [Transfer] = "\uE8AB", [Share] = "\uE8CE", [Drive] = "\uEDA2", [Desktop] = "\uE7F4", [Download] = "\uE896",
+        [Document] = "\uE8A5", [Key] = "\uE8D7", [Globe] = "\uE774", [Cloud] = "\uE753", [Warning] = "\uE7BA", [Link] = "\uE71B",
+        [Cut] = "\uE8C6", [Copy] = "\uE8C8", [Paste] = "\uE77F", [Rename] = "\uE8AC", [Delete] = "\uE74D", [NewFolder] = "\uE8F4",
+        [Sort] = "\uE8CB", [View] = "\uE890", [More] = "\uE712", [Settings] = "\uE713", [Connect] = "\uE703", [Properties] = "\uE946",
+        [Disconnect] = "\uE8CD", [Chevron] = "\uE76C", [ChevronDown] = "\uE70D", [Pictures] = "\uE8B9", [Music] = "\uE8D6", [Videos] = "\uE714",
+    };
+
+    public const string Cut = "M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zM19 3l-6 6 2 2 7-7V3z";
+    public const string Copy = "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z";
+    public const string Paste = "M19 2h-4.18C14.4.84 13.3 0 12 0c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z";
+    public const string Rename = "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
+    public const string Delete = "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+    public const string NewFolder = "M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z";
+    public const string Sort = "M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z";
+    public const string View = "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z";
+    public const string More = "M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z";
+    public const string Settings = "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z";
+    public const string Connect = "M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8z";
+    public const string Properties = Info;
+    public const string Disconnect = "M19 13H5v-2h14v2z";
+    public const string Chevron = "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z";
+    public const string ChevronDown = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
+    public const string Pictures = "M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z";
+    public const string Music = "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z";
+    public const string Videos = "M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z";
+
+    public static readonly bool UseSystemGlyphs = OperatingSystem.IsWindows();
+    static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    /// <summary>An icon: Windows' glyph for it where there is one, else the vector path.</summary>
+    public static Control Make(string data, double size = 16, string? brushKey = null)
+    {
+        Control icon;
+        if (UseSystemGlyphs && Glyphs.TryGetValue(data, out var glyph))
+        {
+            icon = new TextBlock
+            {
+                Text = glyph, FontFamily = GlyphFont, FontSize = size, Width = size + 2, Height = size + 2,
+                TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, LineHeight = size + 2,
+            };
+        }
+        else
+        {
+            icon = new PathIcon { Data = StreamGeometry.Parse(data), Width = size, Height = size };
+        }
+        if (brushKey != null) Tint(icon, brushKey);
         return icon;
+    }
+
+    /// <summary>Colours an icon made by <see cref="Make"/> with a theme resource.</summary>
+    public static void Tint(Control icon, string brushKey)
+    {
+        if (icon is TextBlock t) t.Res(TextBlock.ForegroundProperty, brushKey);
+        else if (icon is PathIcon p) p.Res(PathIcon.ForegroundProperty, brushKey);
+    }
+
+    /// <summary>A Windows icon image (from <see cref="Services.ShellIcons"/>) at icon size, or the fallback.</summary>
+    public static Control Image(Avalonia.Media.Imaging.Bitmap? bitmap, string fallback, double size = 16, string? brushKey = null)
+    {
+        if (bitmap == null) return Make(fallback, size, brushKey);
+        var image = new Avalonia.Controls.Image { Source = bitmap, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        RenderOptions.SetBitmapInterpolationMode(image, Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality);
+        return image;
     }
 
     /// <summary>A flat icon button with a tooltip.</summary>

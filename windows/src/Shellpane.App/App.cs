@@ -21,6 +21,9 @@ public sealed class App : Application
         Styles.Add(fluent);
         Styles.Add(new StyleInclude(new Uri("avares://Shellpane/")) { Source = new Uri("avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml") });
         Palette.Install(this);
+        // Windows' own UI font (Segoe UI Variable on Windows 11, Segoe UI on 10), as in File Explorer; Inter elsewhere.
+        if (OperatingSystem.IsWindows())
+            Resources["ContentControlThemeFontFamily"] = new Avalonia.Media.FontFamily("Segoe UI Variable Text, Segoe UI, $Default");
         Styles.Add(Palette.ExtraStyles());
         RequestedThemeVariant = ThemeVariant.Default;  // follows Windows' light or dark mode
     }

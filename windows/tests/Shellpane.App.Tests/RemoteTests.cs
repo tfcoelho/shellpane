@@ -87,6 +87,7 @@ public class RemoteTests
         File.Delete(Path.Combine(dir, "known_hosts"));  // so the first-time question comes up
         Environment.SetEnvironmentVariable("SHELLPANE_SSH_CONFIG", config);
         var app = AppServices.CreateInMemory();
+        app.CommanderKeys = true;  // F5 copies to the other pane
         var asked = new List<AskpassKind>();
         app.Connections.TestAnswer = (r, _) =>
         {
@@ -123,7 +124,7 @@ public class RemoteTests
         // F5 from the local pane uploads to the server pane.
         left.FocusList();
         left.Select("deploy.sh");
-        Action<DialogWindow> confirm = d => d.DefaultButton!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Action<DialogWindow> confirm = d => Avalonia.Threading.Dispatcher.UIThread.Post(() => d.DefaultButton!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)));
         Dialogs.Dialogs.Showing += confirm;
         w.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
         await Ui.Until(() => File.Exists(Path.Combine(serverDir, "deploy.sh")), what: "the upload");

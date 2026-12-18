@@ -17,11 +17,31 @@ public sealed class FileRow : INotifyPropertyChanged
     static readonly Geometry DriveGeometry = StreamGeometry.Parse(Icons.Drive);
     bool _marked;
 
-    public FileRow(FileEntry entry, bool isDrive = false)
+    public FileRow(FileEntry entry, bool isDrive = false, bool isRemote = false)
     {
         Entry = entry;
         IsDrive = isDrive;
+        IsRemote = isRemote;
     }
+
+    public bool IsRemote { get; }
+    Avalonia.Media.Imaging.Bitmap? _shellIcon;
+    bool _shellIconLoaded;
+
+    /// <summary>Windows' own icon for it, as File Explorer shows it (null where there is none: then the vector icon).</summary>
+    public Avalonia.Media.Imaging.Bitmap? ShellIcon
+    {
+        get
+        {
+            if (_shellIconLoaded) return _shellIcon;
+            _shellIconLoaded = true;
+            _shellIcon = IsRemote ? ShellIcons.ForName(Name, IsDirectory) : ShellIcons.ForLocal(Entry.Path, IsDirectory || IsDrive);
+            return _shellIcon;
+        }
+    }
+
+    /// <summary>File Explorer's Type column: Windows' name for the file type ("Text Document"), else ours.</summary>
+    public string TypeText => IsDrive ? Kind : (ShellIcons.TypeName(Name, IsDirectory) ?? Kind);
 
     public FileEntry Entry { get; }
     public bool IsDrive { get; }
@@ -36,9 +56,9 @@ public sealed class FileRow : INotifyPropertyChanged
     public double RowOpacity => Entry.IsHidden ? 0.55 : 1.0;
 
     public string SizeText => IsDrive ? (Entry.Attributes.Size is ulong s ? Format.Size(s) : "") :
-        IsDirectory ? "" : Format.Size(Entry.Attributes.Size ?? 0);
+        IsDirectory ? "" : Format.ExplorerSize(Entry.Attributes.Size ?? 0);
     public long SizeSort => IsDirectory ? -1 : (long)(Entry.Attributes.Size ?? 0);
-    public string ModifiedText => IsDrive ? "" : Format.Date(Entry.Attributes.ModificationDate);
+    public string ModifiedText => IsDrive ? "" : Format.ExplorerDate(Entry.Attributes.ModificationDate);
     public long ModifiedSort => Entry.Attributes.ModificationTime ?? 0;
     public string Permissions => IsDrive ? "" : Entry.Attributes.PermissionString;
 
@@ -46,12 +66,27 @@ public sealed class FileRow : INotifyPropertyChanged
     {
         get
         {
-            if (IsDrive) return "Drive";
-            if (IsDirectory) return IsLink ? "Folder link" : "Folder";
+            if (IsDrive) return DriveKind(Entry.Path);
+            if (IsDirectory) return IsLink ? "Folder link" : "File folder";
             if (IsLink) return "Link";
             var dot = Name.LastIndexOf('.');
             return dot > 0 && dot < Name.Length - 1 ? Name[(dot + 1)..].ToUpperInvariant() + " file" : "File";
         }
+    }
+
+    static string DriveKind(string root)
+    {
+        try
+        {
+            return new DriveInfo(root).DriveType switch
+            {
+                DriveType.Network => "Network Drive",
+                DriveType.Removable => "Removable Disk",
+                DriveType.CDRom => "CD Drive",
+                _ => "Local Disk",
+            };
+        }
+        catch { return "Drive"; }
     }
 
     /// <summary>Marked with Space or Insert, commander style. Commands act on marked items when there are any.</summary>
@@ -116,5 +151,5 @@ sealed class RowComparer(Func<FileRow, FileRow, int> compare) : System.Collectio
     public static readonly RowComparer BySize = new((a, b) => a.SizeSort.CompareTo(b.SizeSort) is var s and not 0 ? s : NaturalComparer.Instance.Compare(a.Name, b.Name));
     public static readonly RowComparer ByDate = new((a, b) => a.ModifiedSort.CompareTo(b.ModifiedSort) is var s and not 0 ? s : NaturalComparer.Instance.Compare(a.Name, b.Name));
     public static readonly RowComparer ByFolder = new((a, b) => NaturalComparer.Instance.Compare(a.Folder, b.Folder) is var f and not 0 ? f : ByName.Compare(a, b));
-    public static readonly RowComparer ByKind = new((a, b) => FoldersFirst(a, b) is var f and not 0 ? f : string.Compare(a.Kind, b.Kind, StringComparison.CurrentCultureIgnoreCase) is var k and not 0 ? k : NaturalComparer.Instance.Compare(a.Name, b.Name));
+    public static readonly RowComparer ByKind = new((a, b) => FoldersFirst(a, b) is var f and not 0 ? f : string.Compare(a.TypeText, b.TypeText, StringComparison.CurrentCultureIgnoreCase) is var k and not 0 ? k : NaturalComparer.Instance.Compare(a.Name, b.Name));
 }

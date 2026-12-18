@@ -45,6 +45,15 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Test
         run: dotnet test windows/Shellpane.Windows.sln --logger "console;verbosity=normal"
+        env:
+          SHELLPANE_SCREENSHOTS: ${{ runner.temp }}\screenshots
+      - name: Screenshots of the real Windows rendering
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screenshots
+          path: ${{ runner.temp }}\screenshots
+          if-no-files-found: ignore
       - name: Build Shellpane-windows-x64.zip
         shell: pwsh
         run: ./windows/build.ps1

@@ -63,7 +63,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         _root.Children.Add(_area);
 
         var dock = new DockPanel();
-        var menu = BuildMenu();
+        var menu = BuildCommandBar();
         DockPanel.SetDock(menu, Dock.Top);
         DockPanel.SetDock(transfers, Dock.Bottom);
         dock.Children.Add(menu);
@@ -90,79 +90,138 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
 
     // Menu
 
-    Menu BuildMenu()
+    /// <summary>
+    /// File Explorer's command bar: New, then cut, copy, paste, rename and delete as icons, Sort and View, then Shellpane's own
+    /// (Connect, Sync), and "See more" (⋯) for the rest.
+    /// </summary>
+    Control BuildCommandBar()
     {
-        MenuItem Item(string header, Action? action, string? gesture = null)
+        MenuItem Item(string header, Action? action, string? gesture = null, string? icon = null)
         {
-            var m = new MenuItem { Header = header };
+            var m = new MenuItem { Header = header, IsEnabled = action != null };
             if (gesture != null) m.InputGesture = KeyGesture.Parse(gesture);
-            if (action != null) m.Click += (_, _) => action(); else m.IsEnabled = false;
+            if (icon != null) m.Icon = Icons.Make(icon, 14);
+            if (action != null) m.Click += (_, _) => action();
             return m;
         }
-        MenuItem Top(string header, params Control[] items) => new() { Header = header, ItemsSource = items };
-        Separator Sep() => new();
+        MenuItem Check(string header, bool on, Action action, string? gesture = null)
+        {
+            var m = Item(header, action, gesture);
+            m.ToggleType = MenuItemToggleType.CheckBox;
+            m.IsChecked = on;
+            return m;
+        }
+        Button Labeled(string icon, string label, string tip, Func<ContextMenu>? menu = null, Action? click = null)
+        {
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            content.Children.Add(Icons.Make(icon, 15, "SpAccentText"));
+            content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, FontSize = 13 });
+            if (menu != null) content.Children.Add(Icons.Make(Icons.ChevronDown, 10));
+            var b = new Button { Content = content, Padding = new Thickness(10, 6), Focusable = false, VerticalAlignment = VerticalAlignment.Center };
+            b.Classes.Add("flat");
+            ToolTip.SetTip(b, tip);
+            b.Click += (_, _) =>
+            {
+                if (click != null) { click(); return; }
+                var m = menu!();
+                m.Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedLeft;
+                m.Open(b);
+            };
+            return b;
+        }
+        Button Plain(string icon, string tip, Action click)
+        {
+            var b = Icons.Button(icon, tip, click, 16);
+            b.Padding = new Thickness(10, 7);
+            return b;
+        }
+        Control Divider() => new Border { Width = 1, Margin = new Thickness(6, 8), VerticalAlignment = VerticalAlignment.Stretch }.Res(Border.BackgroundProperty, "SpBorder");
 
-        var layouts = Enum.GetValues<LayoutPreset>().Select(p => (Control)Item(PaneLayout.Title(p), () => ApplyPreset(p))).ToArray();
-        return new Menu
+        var commander = App.CommanderKeys;
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 2) };
+        bar.Children.Add(Labeled(Icons.Plus, "New", "Create a folder, a tab, a pane or a connection", () => new ContextMenu
         {
             ItemsSource = new Control[]
             {
-                Top("_File",
-                    Item("Connect to Server…", () => _ = ConnectDialogAsync(), "Ctrl+K"),
-                    Item("Add Server…", () => EditServer(null)),
-                    Item("Map Network Drive…", () => _ = MapShareAsync()),
-                    Sep(),
-                    Item("New Tab", () => _active.NewTab(), "Ctrl+T"),
-                    Item("Close Tab or Pane", CloseTabOrPane, "Ctrl+W"),
-                    Sep(),
-                    Item("New Folder…", () => _ = _active.NewFolderAsync(), "F7"),
-                    Item("Copy to Other Pane", () => _ = _active.CopyToOtherPaneAsync(TransferMode.Copy), "F5"),
-                    Item("Move to Other Pane", () => _ = _active.CopyToOtherPaneAsync(TransferMode.Move), "F6"),
-                    Item("Delete…", () => _ = _active.DeleteAsync(), "Delete"),
-                    Item("Copy Path", () => _ = _active.CopyPathAsync(), "Ctrl+Shift+C"),
-                    Item("Sync Folders…", () => ShowSync(_active), "Ctrl+Alt+Y"),
-                    Item("Open in Terminal", () => _active.OpenTerminal(), "Ctrl+Alt+T"),
-                    Sep(),
-                    Item("Export Servers…", () => _ = ExportAsync()),
-                    Item("Import Servers…", () => _ = ImportAsync()),
-                    Sep(),
-                    Item("Settings…", () => _ = new SettingsWindow(App).ShowAsync<object>(this), "Ctrl+OemComma"),
-                    Sep(),
-                    Item("Exit", Close, "Alt+F4")),
-                Top("_View",
-                    Item("Show Hidden Files", ToggleHidden, "Ctrl+H"),
-                    Item("Reload", () => _ = _active.ReloadAsync(), "Ctrl+R"),
-                    Item("Show Activity", () => new ActivityWindow(App).Show(this), "Ctrl+Alt+A"),
-                    Item("Toggle Sidebar", ToggleSidebar, "Ctrl+Alt+S"),
-                    Sep(),
-                    Top("Layout", layouts),
-                    Item("New Pane on the Right", () => Split(_active, Edge.Right), "Ctrl+OemPipe"),
-                    Item("New Pane Below", () => Split(_active, Edge.Bottom), "Ctrl+Shift+OemPipe"),
-                    Item("Close Pane", () => ClosePane(_active)),
-                    Sep(),
-                    Item("Pane on the Left", () => FocusNeighbour(-1, Axis.Row), "Ctrl+Alt+Left"),
-                    Item("Pane on the Right", () => FocusNeighbour(1, Axis.Row), "Ctrl+Alt+Right"),
-                    Item("Pane Above", () => FocusNeighbour(-1, Axis.Column), "Ctrl+Alt+Up"),
-                    Item("Pane Below", () => FocusNeighbour(1, Axis.Column), "Ctrl+Alt+Down"),
-                    Sep(),
-                    Item("Next Tab", () => _active.SwitchTab(1), "Ctrl+Tab"),
-                    Item("Previous Tab", () => _active.SwitchTab(-1), "Ctrl+Shift+Tab")),
-                Top("_Go",
-                    Item("Back", () => _ = _active.GoBackAsync(), "Alt+Left"),
-                    Item("Forward", () => _ = _active.GoForwardAsync(), "Alt+Right"),
-                    Item("Enclosing Folder", () => _ = _active.GoUpAsync(), "Alt+Up"),
-                    Sep(),
-                    Item("Go to Path…", () => _active.EditPath(), "Ctrl+L"),
-                    Item("Find…", () => _active.StartFind(), "Ctrl+F"),
-                    Item("Home", () => _ = OpenLocalAsync(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))),
-                    Item("This PC", () => _ = OpenLocalAsync(LocalOps.Root)),
-                    Sep(),
-                    Item("Add to Favorite Folders", () => _ = _active.ToggleBookmarkAsync(), "Ctrl+D")),
-                Top("_Help",
-                    Item("Keyboard Shortcuts", () => _ = ShortcutsAsync(), "F1"),
-                    Item("About Shellpane", () => _ = AboutAsync())),
+                Item("Folder", () => _ = _active.NewFolderAsync(), "Ctrl+Shift+N", Icons.NewFolder),
+                Item("Tab", () => _active.NewTab(), "Ctrl+T", Icons.Plus),
+                Item("Pane on the right", () => Split(_active, Edge.Right), null, Icons.Split),
+                Item("Pane below", () => Split(_active, Edge.Bottom)),
+                new Separator(),
+                Item("Server…", () => EditServer(null), null, Icons.Server),
+                Item("Connection…", () => _ = ConnectDialogAsync(), "Ctrl+K", Icons.Connect),
+                Item("Network drive…", () => _ = MapShareAsync(), null, Icons.Share),
             },
+        }));
+        bar.Children.Add(Divider());
+        bar.Children.Add(Plain(Icons.Cut, "Cut (Ctrl+X)", () => _ = _active.CopyToClipboardAsync(cut: true)));
+        bar.Children.Add(Plain(Icons.Copy, "Copy (Ctrl+C)", () => _ = _active.CopyToClipboardAsync(cut: false)));
+        bar.Children.Add(Plain(Icons.Paste, "Paste (Ctrl+V)", () => _ = _active.PasteFromBarAsync()));
+        bar.Children.Add(Plain(Icons.Rename, "Rename (F2)", () => _active.BeginRename()));
+        bar.Children.Add(Plain(Icons.Delete, "Delete (Delete)", () => _ = _active.DeleteAsync()));
+        bar.Children.Add(Divider());
+        bar.Children.Add(Labeled(Icons.Transfer, "Copy to", "Copy the selection to the other pane" + (commander ? " (F5)" : ""),
+                                 click: () => _ = _active.CopyToOtherPaneAsync(TransferMode.Copy)));
+        bar.Children.Add(Divider());
+        bar.Children.Add(Labeled(Icons.Sort, "Sort", "Sort by", () => new ContextMenu
+        {
+            ItemsSource = new Control[]
+            {
+                Item("Name", () => _active.SortBy("Name", false)),
+                Item("Date modified", () => _active.SortBy("Date modified", true)),
+                Item("Type", () => _active.SortBy("Type", false)),
+                Item("Size", () => _active.SortBy("Size", true)),
+                new Separator(),
+                Item("Ascending", () => _active.SortDirection(false)),
+                Item("Descending", () => _active.SortDirection(true)),
+            },
+        }));
+        bar.Children.Add(Labeled(Icons.View, "View", "Show or hide things, arrange panes", () => new ContextMenu
+        {
+            ItemsSource = new Control[]
+            {
+                Check("Hidden items", App.ShowHidden, ToggleHidden, "Ctrl+H"),
+                Check("Navigation pane", _sidebarColumn.Width.Value >= 1, ToggleSidebar),
+                Item("Filter this folder…", () => _active.ShowFilterBox()),
+                new Separator(),
+                new MenuItem { Header = "Layout", Icon = Icons.Make(Icons.Split, 14), ItemsSource = Enum.GetValues<LayoutPreset>().Select(p => (Control)Item(PaneLayout.Title(p), () => ApplyPreset(p))).ToArray() },
+                Item("Close pane", () => ClosePane(_active)),
+            },
+        }));
+        bar.Children.Add(Divider());
+        bar.Children.Add(Labeled(Icons.Connect, "Connect", "Connect to a server (Ctrl+K)", click: () => _ = ConnectDialogAsync()));
+        bar.Children.Add(Labeled(Icons.Sync, "Sync", "Compare and sync two folders (Ctrl+Alt+Y)", click: () => ShowSync(_active)));
+        var more = Plain(Icons.More, "See more", () => { });
+        more.Click += (_, _) =>
+        {
+            var m = new ContextMenu
+            {
+                Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedLeft,
+                ItemsSource = new Control[]
+                {
+                    Item("Open in Terminal", () => _active.OpenTerminal(), "Ctrl+Alt+T", Icons.Terminal),
+                    Item("Copy as path", () => _ = _active.CopyPathAsync(), "Ctrl+Shift+C"),
+                    Item("Add to Favorites", () => _ = _active.ToggleBookmarkAsync(), "Ctrl+D", Icons.Star),
+                    Item("Properties", () => _active.ShowProperties(), "Alt+Enter", Icons.Properties),
+                    new Separator(),
+                    Item("Map network drive…", () => _ = MapShareAsync(), null, Icons.Share),
+                    Item("Add server…", () => EditServer(null), null, Icons.Server),
+                    Item("Export servers…", () => _ = ExportAsync()),
+                    Item("Import servers…", () => _ = ImportAsync()),
+                    Item("Activity", () => new ActivityWindow(App).Show(this), "Ctrl+Alt+A"),
+                    new Separator(),
+                    Item("Options", () => _ = new SettingsWindow(App).ShowAsync<object>(this), null, Icons.Settings),
+                    Item("Keyboard shortcuts", () => _ = ShortcutsAsync(), "F1"),
+                    Item("About Shellpane", () => _ = AboutAsync()),
+                },
+            };
+            m.Open(more);
         };
+        bar.Children.Add(more);
+        var border = new Border { Child = bar, BorderThickness = new Thickness(0, 0, 0, 1) };
+        border.Res(Border.BorderBrushProperty, "SpBorder");
+        border.Res(Border.BackgroundProperty, "SpSurface");
+        return border;
     }
 
     /// <summary>Window-wide shortcuts. Pane keys (F2–F8, Space…) are handled by the pane's list.</summary>
@@ -178,6 +237,10 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
             (Key.T, true, false, false) => () => _active.NewTab(),
             (Key.W, true, false, false) => CloseTabOrPane,
             (Key.H, true, false, false) => ToggleHidden,
+            (Key.N, true, true, false) => () => _ = _active.NewFolderAsync(),
+            (Key.E, true, false, false) => () => _active.StartFind(),
+            (Key.Enter, false, false, true) => () => _active.ShowProperties(),
+            (Key.F3, false, false, false) when !App.CommanderKeys => () => _active.StartFind(),
             (Key.D, true, false, false) => () => _ = _active.ToggleBookmarkAsync(),
             (Key.OemPipe or Key.OemBackslash, true, false, false) => () => Split(_active, Edge.Right),
             (Key.OemPipe or Key.OemBackslash, true, true, false) => () => Split(_active, Edge.Bottom),
@@ -198,7 +261,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         };
         if (action == null) return;
         // Typing in a text box keeps its own Ctrl+keys (except the ones that move between panes and tabs).
-        if (e.Source is TextBox && e.Key is Key.H or Key.D or Key.W or Key.T && !alt) return;
+        if (e.Source is TextBox && (e.Key is Key.H or Key.D or Key.W or Key.T or Key.N or Key.E or Key.Enter or Key.F3) && !(alt && e.Key != Key.Enter)) return;
         action();
         e.Handled = true;
     }
@@ -568,12 +631,15 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
     // Help
 
     static Task ShortcutsAsync() => Dialogs.Dialogs.InformAsync("Keyboard shortcuts", """
-        Enter  open · Backspace or ←  enclosing folder · →  open folder
-        Alt+← / Alt+→  back / forward · Ctrl+L  type a path · /  filter
-        Space or Insert  mark and move down · Esc  clear marks
-        F2  rename · F3  view · F4  edit (saves back to the server)
-        F5  copy to other pane · F6  move · F7  new folder · F8 or Delete  delete
-        Ctrl+C / Ctrl+V  copy and paste files · Ctrl+Shift+C  copy path
+        As in File Explorer:
+        Enter  open · Backspace  back · Alt+← / Alt+→  back / forward · Alt+↑  up
+        F2  rename · F5  refresh · F3, Ctrl+F or Ctrl+E  search · F4, Alt+D or Ctrl+L  address bar
+        Ctrl+Shift+N  new folder · Delete  to the Recycle Bin · Shift+Delete  delete for good
+        Ctrl+X / Ctrl+C / Ctrl+V  cut, copy, paste (with Explorer too) · Ctrl+Shift+C  copy as path
+        Alt+Enter  properties · F6  the other pane · Ctrl+A  select all
+
+        Commander keys (Options › Keyboard): F3 view · F4 edit · F5 copy to the other pane · F6 move
+        F7 new folder · F8 delete · Space or Insert mark · / filter · ← and → up and open
         Ctrl+K  connect · Ctrl+T  new tab · Ctrl+W  close tab or pane
         Ctrl+\  pane on the right · Ctrl+Shift+\  pane below · Alt+1…6  go to pane
         Ctrl+H  hidden files · Ctrl+D  favorite folder · Ctrl+R  reload

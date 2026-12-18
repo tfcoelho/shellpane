@@ -7,6 +7,7 @@ using Shellpane.App.Services;
 using Shellpane.App.Theme;
 using Shellpane.Core.Shares;
 using Shellpane.Core.Storage;
+using Shellpane.Core.Transfer;
 
 namespace Shellpane.App.Views;
 
@@ -48,8 +49,9 @@ public sealed class Sidebar : UserControl
     {
         _stack.Children.Clear();
         ThisPC();
-        Shares();
         Bookmarks();
+        Drives();
+        Shares();
         Servers();
         ConfigHosts();
         Syncs();
@@ -59,7 +61,7 @@ public sealed class Sidebar : UserControl
 
     void Header(string title, Control? accessory = null)
     {
-        var text = new TextBlock { Text = title.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         text.Res(TextBlock.ForegroundProperty, "SpTextMuted");
         var dock = new DockPanel { Margin = new Thickness(8, _stack.Children.Count == 0 ? 0 : 14, 2, 4) };
         if (accessory != null) { DockPanel.SetDock(accessory, Dock.Right); dock.Children.Add(accessory); }
@@ -68,12 +70,17 @@ public sealed class Sidebar : UserControl
     }
 
     Button Row(string label, string icon, string? colour, Func<bool, Task>? open, string? tip = null, bool connected = false,
-               ContextMenu? menu = null, double indent = 0, string? iconKey = null)
+               ContextMenu? menu = null, double indent = 0, string? iconKey = null, Avalonia.Media.Imaging.Bitmap? image = null)
     {
         var content = new DockPanel();
-        var glyph = Icons.Make(icon, 15);
-        if (colour != null && colour != "none") glyph.Res(PathIcon.ForegroundProperty, Palette.ConnectionKey(colour));
-        else glyph.Res(PathIcon.ForegroundProperty, iconKey ?? "SpAccentText");
+        Control glyph;
+        if (image != null && (colour == null || colour == "none")) glyph = Icons.Image(image, icon, 16);  // Windows' own icon
+        else
+        {
+            glyph = Icons.Make(icon, 15);
+            if (colour != null && colour != "none") Icons.Tint(glyph, Palette.ConnectionKey(colour));
+            else Icons.Tint(glyph, iconKey ?? "SpAccentText");
+        }
         glyph.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(glyph, Dock.Left);
         content.Children.Add(glyph);
@@ -125,34 +132,56 @@ public sealed class Sidebar : UserControl
         return menu;
     }
 
+    /// <summary>Explorer's navigation pane: Home, the usual folders (Quick access), then This PC and its drives.</summary>
     void ThisPC()
     {
-        Header("This PC");
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        Row("Home", Icons.Home, null, n => _host.OpenLocalAsync(home, n), home);
-        foreach (var (name, folder, icon) in new[]
-                 {
-                     ("Desktop", Environment.SpecialFolder.DesktopDirectory, Icons.Desktop),
-                     ("Documents", Environment.SpecialFolder.MyDocuments, Icons.Document),
-                 })
-        {
-            var p = Environment.GetFolderPath(folder);
-            if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) Row(name, icon, null, n => _host.OpenLocalAsync(p, n), p);
-        }
+        Row("Home", Icons.Home, null, n => _host.OpenLocalAsync(home, n), home, image: null);
         var downloads = Path.Combine(home, "Downloads");
-        if (Directory.Exists(downloads)) Row("Downloads", Icons.Download, null, n => _host.OpenLocalAsync(downloads, n), downloads);
-        if (OperatingSystem.IsWindows())
+        var quick = new List<(string Name, string Path, string Icon)>
         {
-            foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType != DriveType.Network))  // those are under Network Shares
+            ("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Icons.Desktop),
+            ("Downloads", downloads, Icons.Download),
+            ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Icons.Document),
+            ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Icons.Pictures),
+            ("Music", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), Icons.Music),
+            ("Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), Icons.Videos),
+        };
+        var existing = quick.Where(q => !string.IsNullOrEmpty(q.Path) && Directory.Exists(q.Path)).ToList();
+        if (existing.Count > 0)
+        {
+            Header("Quick access");
+            foreach (var (name, path, icon) in existing)
             {
-                string label;
-                try { label = d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})" : d.Name.TrimEnd('\\'); }
-                catch { label = d.Name; }
-                var root = d.Name;
-                Row(label, Icons.Drive, null, n => _host.OpenLocalAsync(root, n), root);
+                var p = path;
+                Row(name, icon, null, n => _host.OpenLocalAsync(p, n), p, image: ShellIcons.ForLocal(p, true),
+                    menu: Menu(("Open", () => _ = _host.OpenLocalAsync(p)), ("Open in New Tab", () => _ = _host.OpenLocalAsync(p, true))));
             }
         }
-        else Row("/", Icons.Drive, null, n => _host.OpenLocalAsync("/", n));
+    }
+
+    void Drives()
+    {
+        Header("This PC");
+        Row("This PC", Icons.Computer, null, n => _host.OpenLocalAsync(LocalOps.Root, n), "Drives on this computer",
+            image: ShellIcons.ForStock(ShellIcons.Stock.ThisPC));
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType != DriveType.Network))  // those are under Network
+            {
+                string label;
+                try
+                {
+                    var letter = d.Name.TrimEnd('\\');
+                    var kind = d.DriveType == DriveType.Removable ? "USB Drive" : d.DriveType == DriveType.CDRom ? "DVD Drive" : "Local Disk";
+                    label = d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({letter})" : $"{kind} ({letter})";
+                }
+                catch { label = d.Name; }
+                var root = d.Name;
+                Row(label, Icons.Drive, null, n => _host.OpenLocalAsync(root, n), root, indent: 14, image: ShellIcons.ForLocal(root, true));
+            }
+        }
+        else Row("/", Icons.Drive, null, n => _host.OpenLocalAsync("/", n), indent: 14);
     }
 
     IReadOnlyList<NetworkShare> _shares = [];
@@ -171,7 +200,7 @@ public sealed class Sidebar : UserControl
         if (_shares.Count == 0 && !OperatingSystem.IsWindows()) return;
         var add = Icons.Button(Icons.Plus, "Map a network drive", () => _ = _host.MapShareAsync(), 12);
         add.Padding = new Thickness(4);
-        Header("Network Shares", add);
+        Header("Network", add);
         if (_shares.Count == 0)
         {
             var hint = new TextBlock
@@ -196,7 +225,8 @@ public sealed class Sidebar : UserControl
             items.Add(("-", null));
             items.Add((sh.IsConnected ? "Disconnect…" : "Forget…", () => _ = _host.DisconnectShareAsync(sh)));
             var row = Row(sh.Title, sh.IsSshfs ? Icons.Terminal : Icons.Share, null, n => _host.OpenShareAsync(sh, n), tip, sh.IsConnected,
-                          Menu(items.ToArray()), iconKey: sh.IsConnected ? "SpAccentText" : "SpTextMuted");
+                          Menu(items.ToArray()), iconKey: sh.IsConnected ? "SpAccentText" : "SpTextMuted",
+                          image: ShellIcons.ForStock(sh.IsConnected ? ShellIcons.Stock.NetworkDrive : ShellIcons.Stock.NetworkDriveOffline));
             if (!sh.IsConnected) row.Opacity = 0.6;
         }
     }
@@ -211,7 +241,7 @@ public sealed class Sidebar : UserControl
         List<Bookmark> marks;
         try { marks = App.Bookmarks.All(); } catch { marks = []; }
         if (marks.Count == 0) return;
-        Header("Favorite Folders");
+        Header("Favorites");
         var favorites = SafeFavorites().ToDictionary(f => f.Id);
         foreach (var b in marks)
         {
@@ -236,7 +266,7 @@ public sealed class Sidebar : UserControl
                     ("Open in New Tab", () => _ = _host.OpenBookmarkAsync(bookmark, true)),
                     ("Rename…", () => _ = RenameBookmarkAsync(bookmark)),
                     ("-", null),
-                    ("Remove from Favorite Folders", () => { App.Bookmarks.Delete(bookmark.Id); App.NotifySavedItemsChanged(); })));
+                    ("Remove from Favorites", () => { App.Bookmarks.Delete(bookmark.Id); App.NotifySavedItemsChanged(); })));
         }
     }
 

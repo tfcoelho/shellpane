@@ -91,10 +91,13 @@ public class DialogTests
         Dialogs.Dialogs.Showing -= grab;
         await Ui.Settle(200);
         Ui.Shot(shown!, "conflict");
-        var labels = shown!.GetVisualDescendants().OfType<Button>().Where(b => b is not CheckBox).Select(b => b.Content as string).ToList();
-        Assert.Equal(["Stop", "Skip", "Keep Both", "Replace if Newer", "Replace"], labels.Where(l => l != null));
-        shown!.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true;
-        Click(ButtonNamed(shown!, "Keep Both"));
+        var texts = shown!.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+        Assert.Contains("Replace the file in the destination", texts);
+        Assert.Contains("Skip this file", texts);
+        Assert.Contains("Replace only if newer", texts);
+        Assert.Contains("Do this for the next 4 conflicts", shown.GetVisualDescendants().OfType<CheckBox>().Select(c => c.Content as string));
+        shown.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true;
+        Click(shown.GetVisualDescendants().OfType<Button>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Keep both files")));
         var decision = await ask;
         Assert.Equal(new ConflictDecision(ConflictChoice.KeepBoth, true), decision);
         owner.Close();
