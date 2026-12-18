@@ -30,6 +30,14 @@ public static class ShellIcons
     public static Bitmap? ForLocal(string path, bool isDirectory)
     {
         if (!Available) return null;
+        if (IsNetwork(path))
+        {
+            // Asking Windows for a network file's own icon reads it over the network (and waits if the server is away):
+            // use the type's icon, and the network drive icon for a share's top.
+            var trimmed = path.TrimEnd('\\');
+            var isRoot = trimmed.Length <= 2 || (trimmed.StartsWith(@"\\") && trimmed.Count(c => c == '\\') <= 3);
+            return isDirectory && isRoot ? ForStock(Stock.NetworkDrive) : ForName(Path.GetFileName(trimmed), isDirectory);
+        }
         // Folders with their own look (Desktop, Documents, Downloads, a drive's root) and self-iconed files: by path.
         var byPath = isDirectory ? IsSpecialFolder(path) : OwnIcon.Contains(Extension(path));
         if (byPath) return Cached("path:" + path, () => Load(path, 0, false));
@@ -84,6 +92,24 @@ public static class ShellIcons
             if (SHGetStockIconInfo((uint)id, SHGSI_ICON | SHGSI_LARGEICON, ref info) != 0 || info.hIcon == IntPtr.Zero) return null;
             return ToBitmap(info.hIcon);
         });
+    }
+
+    static readonly Dictionary<char, (bool Network, DateTime At)> DriveKinds = new();
+
+    /// <summary>A UNC path or a mapped network drive. GetDriveType doesn't touch the network; remembered for a few seconds.</summary>
+    public static bool IsNetwork(string path)
+    {
+        if (path.StartsWith(@"\\")) return true;
+        if (path.Length < 2 || path[1] != ':' || !char.IsLetter(path[0])) return false;
+        var letter = char.ToUpperInvariant(path[0]);
+        lock (DriveKinds)
+        {
+            if (DriveKinds.TryGetValue(letter, out var known) && (DateTime.UtcNow - known.At).TotalSeconds < 10) return known.Network;
+        }
+        bool network;
+        try { network = new DriveInfo(letter + ":\\").DriveType == DriveType.Network; } catch { network = false; }
+        lock (DriveKinds) DriveKinds[letter] = (network, DateTime.UtcNow);
+        return network;
     }
 
     static bool IsSpecialFolder(string path)

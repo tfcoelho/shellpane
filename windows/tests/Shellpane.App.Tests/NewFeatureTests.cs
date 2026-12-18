@@ -72,7 +72,7 @@ public class NewFeatureTests
         tab.RaiseEvent(new ContextRequestedEventArgs());
         await Ui.Settle(300);
         Ui.Shot(w, "tab-menu");
-        w.Close();
+        await Ui.Finish(w);
     }
 
     [AvaloniaFact]
@@ -121,7 +121,7 @@ public class NewFeatureTests
         pane.FocusList();
         w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         await Ui.Until(() => pane.CurrentPath.EndsWith("old") && !pane.IsSearching, what: "the found folder");
-        w.Close();
+        await Ui.Finish(w);
     }
 
     [AvaloniaFact]
@@ -136,11 +136,12 @@ public class NewFeatureTests
         app.Shares = shares;
         var w = new MainWindow(app) { Width = 1200, Height = 700 };
         w.Show();
-        await Ui.Settle(300);
-        Ui.Shot(w, "shares-sidebar");
         var sidebar = w.GetVisualDescendants().OfType<Sidebar>().First();
-        Assert.Contains(sidebar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "media on nas (Z:)");
+        // Shares are looked up in the background, so the sidebar never waits for a slow network.
+        await Ui.Until(() => sidebar.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "media on nas (Z:)"), what: "the shares");
         Assert.Contains(sidebar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Network");
+        await Ui.Settle(200);
+        Ui.Shot(w, "shares-sidebar");
 
         // Map a share that needs a login: the dialog asks for one, then connects.
         DialogWindow? dialog = null;
@@ -180,6 +181,6 @@ public class NewFeatureTests
         Dialogs.Dialogs.Showing -= answer;
         Assert.DoesNotContain(shares.List(), s => s.DriveLetter == "Z:");
         Assert.Empty(answers);
-        w.Close();
+        await Ui.Finish(w);
     }
 }

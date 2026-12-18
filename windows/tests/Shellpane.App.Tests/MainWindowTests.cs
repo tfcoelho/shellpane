@@ -46,7 +46,7 @@ public class MainWindowTests
         await pane.NavigateAsync(Location.ThisPC, root);
         await Ui.Until(() => pane.Rows.Count > 0);
         Assert.Equal(["docs", "node_modules", "src", "package.json", "photo 2.jpg", "photo 10.jpg", "README.md"], pane.Rows.Select(r => r.Name));
-        w.Close();
+        await Ui.Finish(w);
     }
 
     static void Click(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -70,8 +70,8 @@ public class MainWindowTests
         await Ui.Until(() => left.CurrentPath.EndsWith("src"));
         Assert.Equal(["main.c"], left.Rows.Select(r => r.Name));
         w.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
-        await Ui.Until(() => left.CurrentPath == root);
-        Assert.Equal("src", (left.Grid.SelectedItem as FileRow)?.Name);
+        await Ui.Until(() => left.CurrentPath == root && left.Rows.Any(r => r.Name == "README.md"));
+        await Ui.Until(() => (left.Grid.SelectedItem as FileRow)?.Name == "src", what: "landing on the folder we came from");
 
         // Ctrl+Shift+N makes "New folder" and puts its name in edit mode; typing and Enter rename it.
         w.KeyPressQwerty(PhysicalKey.N, RawInputModifiers.Control | RawInputModifiers.Shift);
@@ -137,7 +137,7 @@ public class MainWindowTests
         w.KeyPressQwerty(PhysicalKey.W, RawInputModifiers.Control);
         await Ui.Settle();
         Assert.Equal(2, w.Area.Layout.PaneIds.Count);
-        w.Close();
+        await Ui.Finish(w);
     }
 
     [AvaloniaFact]
@@ -181,7 +181,7 @@ public class MainWindowTests
         left.FocusList();
         w.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
         await Ui.Until(() => left.CurrentPath == Path.GetDirectoryName(root), what: "Backspace up");
-        w.Close();
+        await Ui.Finish(w);
     }
 
     [AvaloniaFact]
@@ -199,7 +199,7 @@ public class MainWindowTests
         var button = pane.GetVisualDescendants().OfType<Button>().First(b => b.Content is TextBlock { Text: var t } && t == Path.GetFileName(root));
         Click(button);
         await Ui.Until(() => pane.CurrentPath == root, what: "the breadcrumb");
-        w.Close();
+        await Ui.Finish(w);
     }
 
     [AvaloniaFact]
@@ -230,6 +230,6 @@ public class MainWindowTests
         await Ui.Settle(300);
         Ui.Shot(form, "server-form");
         form.Close();
-        w.Close();
+        await Ui.Finish(w);
     }
 }

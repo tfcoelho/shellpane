@@ -149,7 +149,7 @@ public class RemoteTests
         Assert.DoesNotContain(AskpassKind.Secret, asked);
         Assert.True(fresh.IsAlive);
         app.Connections.CloseAll();
-        w.Close();
+        await Ui.Finish(w);
     }
 
     [AvaloniaFact]
@@ -173,6 +173,6 @@ public class RemoteTests
         Ui.Shot(shown, "connect-failure");
         shown.Close();
         await open;
-        w.Close();
+        await Ui.Finish(w);
     }
 }

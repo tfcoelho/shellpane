@@ -116,7 +116,7 @@ public sealed class TransferQueue
         Finished?.Invoke(item);
         if (p.State == BatchState.Done && p.Failures.Count == 0)
         {
-            await Task.Delay(4000);
+            try { await Task.Delay(DoneLingers, _stopping.Token); } catch (OperationCanceledException) { }
             Items.Remove(item);
         }
         else if (p.Failures.Count > 0)
@@ -136,8 +136,13 @@ public sealed class TransferQueue
         Items.Remove(item);
     }
 
+    /// <summary>How long a finished transfer stays in the panel.</summary>
+    public TimeSpan DoneLingers { get; set; } = TimeSpan.FromSeconds(4);
+    readonly CancellationTokenSource _stopping = new();
+
     public void CancelAll()
     {
+        _stopping.Cancel();
         foreach (var i in Items) if (!i.IsFinished) i.Cancel();
     }
 }

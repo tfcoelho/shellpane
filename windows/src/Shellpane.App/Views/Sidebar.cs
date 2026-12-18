@@ -40,6 +40,7 @@ public sealed class Sidebar : UserControl
         Content = scroll;
         this.Res(BackgroundProperty, "SpSurface");
         Refresh();
+        RefreshSharesAndDrives();
         host.App.SavedItemsChanged += Refresh;
         host.App.Connections.Changed += Refresh;
     }
@@ -170,12 +171,13 @@ public sealed class Sidebar : UserControl
         {
             foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType != DriveType.Network))  // those are under Network
             {
+                // The volume name comes from the background check (an empty card reader or DVD drive can be slow to answer).
                 string label;
                 try
                 {
                     var letter = d.Name.TrimEnd('\\');
                     var kind = d.DriveType == DriveType.Removable ? "USB Drive" : d.DriveType == DriveType.CDRom ? "DVD Drive" : "Local Disk";
-                    label = d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({letter})" : $"{kind} ({letter})";
+                    label = _driveLabels.TryGetValue(d.Name, out var named) ? named : $"{kind} ({letter})";
                 }
                 catch { label = d.Name; }
                 var root = d.Name;
@@ -187,17 +189,55 @@ public sealed class Sidebar : UserControl
 
     IReadOnlyList<NetworkShare> _shares = [];
 
-    /// <summary>The shares as Windows has them now. Cheap; the window calls it when it comes to the front.</summary>
-    public void RefreshShares()
+    Dictionary<string, string> _driveLabels = new();
+    bool _probing, _probeAgain;
+
+    /// <summary>The shares as Windows has them now. The window calls it when it comes to the front.</summary>
+    public void RefreshShares() => RefreshSharesAndDrives();
+
+    /// <summary>
+    /// Asks Windows for the network shares and the drives' names on a background thread (either can wait on a server or
+    /// a slow drive), then redraws if anything changed. The sidebar never waits for them.
+    /// </summary>
+    public void RefreshSharesAndDrives()
     {
-        IReadOnlyList<NetworkShare> now;
-        try { now = App.Shares.List(); } catch { now = []; }
-        if (!now.SequenceEqual(_shares)) Refresh();
+        if (_probing) { _probeAgain = true; return; }
+        _probing = true;
+        var shares = App.Shares;
+        Task.Run(() =>
+        {
+            IReadOnlyList<NetworkShare> found;
+            try { found = shares.List(); } catch { found = []; }
+            var labels = new Dictionary<string, string>();
+            if (OperatingSystem.IsWindows())
+            {
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    try
+                    {
+                        if (d.DriveType != DriveType.Network && d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel))
+                            labels[d.Name] = $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})";
+                    }
+                    catch { }
+                }
+            }
+            return (found, labels);
+        }).ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            _probing = false;
+            if (VisualRoot == null) return;  // the window has closed meanwhile
+            var (found, labels) = t.IsCompletedSuccessfully ? t.Result : ((IReadOnlyList<NetworkShare>)[], new Dictionary<string, string>());
+            var changed = !found.SequenceEqual(_shares) || labels.Count != _driveLabels.Count || labels.Any(kv => !_driveLabels.TryGetValue(kv.Key, out var v) || v != kv.Value);
+            _shares = found;
+            _driveLabels = labels;
+            if (changed) Refresh();
+            if (_probeAgain) { _probeAgain = false; RefreshSharesAndDrives(); }
+        }));
     }
 
     void Shares()
     {
-        try { _shares = App.Shares.List(); } catch { _shares = []; }
+        // Drawn from the last background check (RefreshSharesAndDrives).
         if (_shares.Count == 0 && !OperatingSystem.IsWindows()) return;
         var add = Icons.Button(Icons.Plus, "Map a network drive", () => _ = _host.MapShareAsync(), 12);
         add.Padding = new Thickness(4);

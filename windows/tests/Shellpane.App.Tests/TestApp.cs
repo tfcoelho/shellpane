@@ -53,5 +53,18 @@ static class Ui
         frame?.Save(Path.Combine(ShotDir, name + ".png"));
     }
 
+    /// <summary>
+    /// Ends a test tidily: menus and extra windows closed, the app's background work stopped, and whatever was still
+    /// queued run now, inside this test, rather than spilling into the next test's fresh Avalonia.
+    /// </summary>
+    public static async Task Finish(Avalonia.Controls.Window w, Shellpane.App.Services.AppServices? app = null)
+    {
+        foreach (var popup in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(w).OfType<Avalonia.Controls.ContextMenu>().ToList()) popup.Close();
+        foreach (var owned in w.OwnedWindows.ToList()) owned.Close();
+        (app ?? (w as Shellpane.App.Views.MainWindow)?.App)?.Shutdown();
+        w.Close();
+        await Settle(250);
+    }
+
     public static string TempDir() => Directory.CreateTempSubdirectory("shellpane-ui").FullName;
 }

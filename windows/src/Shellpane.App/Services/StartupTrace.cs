@@ -9,7 +9,34 @@ namespace Shellpane.App.Services;
 /// </summary>
 public static class StartupTrace
 {
-    static readonly string? File = Environment.GetEnvironmentVariable("SHELLPANE_STARTUP_TRACE");
+    /// <summary>Where the last launch's timings go: SHELLPANE_STARTUP_TRACE, else %LOCALAPPDATA%\Shellpane\startup.log.</summary>
+    static readonly string? File = Environment.GetEnvironmentVariable("SHELLPANE_STARTUP_TRACE") ?? DefaultPath();
+
+    static string? DefaultPath()
+    {
+        try
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return string.IsNullOrEmpty(local) ? null : Path.Combine(local, "Shellpane", "startup.log");
+        }
+        catch { return null; }
+    }
+
+    public static string? LogPath => File;
+
+    /// <summary>How long the window took to be on screen and usable, once known.</summary>
+    public static TimeSpan? TimeToReady { get; private set; }
+
+    public static string Text
+    {
+        get { lock (Lines) return string.Join(Environment.NewLine, Lines); }
+    }
+
+    public static void Ready()
+    {
+        TimeToReady = DateTime.Now - ProcessStart;
+        Mark("ready");
+    }
     static readonly List<string> Lines = [];
     static readonly DateTime ProcessStart = SafeStart();
 
@@ -43,6 +70,11 @@ public static class StartupTrace
     public static void Save()
     {
         if (File == null) return;
-        try { lock (Lines) System.IO.File.WriteAllLines(File, Lines); } catch { }
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(File)!);
+            lock (Lines) System.IO.File.WriteAllLines(File, Lines);
+        }
+        catch { }
     }
 }

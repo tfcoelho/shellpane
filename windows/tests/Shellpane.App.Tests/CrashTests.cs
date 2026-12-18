@@ -28,7 +28,7 @@ public class CrashTests
         w.Split(w.ActivePane, Edge.Left);
         await Ui.Settle();
         Assert.Equal(2, w.Area.Layout.PaneIds.Count);
-        w.Close();
+        await Ui.Finish(w);
     }
 }
 
@@ -53,8 +53,13 @@ public class ExerciseEverythingTests
             Directory.CreateDirectory(Path.Combine(root, "sub", "deeper"));
             File.WriteAllText(Path.Combine(root, "a.txt"), "a");
             File.WriteAllText(Path.Combine(root, "sub", "b.log"), "b");
+            // A server that refuses at once (a closed local port), and no SSH config hosts: clicking them fails fast,
+            // inside this test, instead of a connection attempt running on into the next test.
+            var emptyConfig = Path.Combine(root, "ssh_config");
+            File.WriteAllText(emptyConfig, "");
+            Environment.SetEnvironmentVariable("SHELLPANE_SSH_CONFIG", emptyConfig);
             var app = AppServices.CreateInMemory();
-            app.Favorites.Save(new Shellpane.Core.Storage.Favorite { Name = "Nowhere", Host = "nowhere.invalid" });
+            app.Favorites.Save(new Shellpane.Core.Storage.Favorite { Name = "Refuses", Host = "127.0.0.1", Port = 9 });
             app.Bookmarks.Add(Shellpane.Core.Storage.Place.ThisPC, root, "Root");
             var w = new MainWindow(app) { Width = 1200, Height = 760 };
             w.Show();
@@ -123,8 +128,8 @@ public class ExerciseEverythingTests
                 catch (Exception e) { caught.Add($"clicking {Describe(b)} after a redraw: {e}"); }
                 await Step();
             }
-            await Ui.Settle(300);
-            w.Close();
+            await Ui.Settle(1500);  // let the refused connection report back (its message closes itself here)
+            await Ui.Finish(w);
             Assert.True(caught.Count == 0, string.Join("\n\n", caught));
         }
         finally

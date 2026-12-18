@@ -56,7 +56,7 @@ public class WindowsLookTests
         await Ui.Settle(300);
         Ui.Shot(w, "windows-tab-menu");
         menu.Close();
-        w.Close();
+        await Ui.Finish(w);
     }
 }
 

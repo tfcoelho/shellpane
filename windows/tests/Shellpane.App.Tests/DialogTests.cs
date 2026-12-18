@@ -44,7 +44,7 @@ public class DialogTests
         Assert.Equal("web.example.com", saved.Host);
         Assert.Equal(2222, saved.Port);
         Assert.NotNull(saved.KeychainRef);
-        owner.Close();
+        await Ui.Finish(owner);
     }
 
     [AvaloniaFact]
@@ -70,8 +70,8 @@ public class DialogTests
         Ui.Shot(w, "sync-window");
         Click(ButtonNamed(w, "Sync"));
         await Ui.Until(() => File.Exists(Path.Combine(right, "img", "a.png")) && File.Exists(Path.Combine(right, "new.txt")), what: "the sync");
-        w.Close();
-        owner.Close();
+        await Ui.Finish(w);
+        await Ui.Finish(owner);
     }
 
     [AvaloniaFact]
@@ -100,6 +100,6 @@ public class DialogTests
         Click(shown.GetVisualDescendants().OfType<Button>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Keep both files")));
         var decision = await ask;
         Assert.Equal(new ConflictDecision(ConflictChoice.KeepBoth, true), decision);
-        owner.Close();
+        await Ui.Finish(owner);
     }
 }

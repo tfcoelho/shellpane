@@ -52,9 +52,9 @@ jobs:
         shell: pwsh
         run: |
           $root = "windows/src"
-          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/plain" -p:EnableCompressionInSingleFile=false | Out-Null
-          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/r2r" -p:EnableCompressionInSingleFile=false -p:PublishReadyToRun=true | Out-Null
-          $variants = @{ "shipped (compressed)" = "windows/dist/Shellpane"; "uncompressed" = "$env:RUNNER_TEMP/plain"; "ReadyToRun, uncompressed" = "$env:RUNNER_TEMP/r2r" }
+          # For comparison: the earlier build style (compressed, compiled at each launch).
+          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/before" -p:EnableCompressionInSingleFile=true -p:PublishReadyToRun=false | Out-Null
+          $variants = [ordered]@{ "shipped" = "windows/dist/Shellpane"; "earlier build style" = "$env:RUNNER_TEMP/before" }
           foreach ($name in $variants.Keys) {
             $dir = $variants[$name]
             $size = [math]::Round((Get-Item "$dir/Shellpane.exe").Length / 1MB, 1)

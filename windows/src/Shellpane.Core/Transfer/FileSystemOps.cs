@@ -61,7 +61,7 @@ public sealed class LocalOps : IFileSystemOps
         if (path.Length == 0 && OperatingSystem.IsWindows())
         {
             return DriveInfo.GetDrives().Select(d => new FileEntry(DriveLabel(d), d.RootDirectory.FullName,
-                new FileAttributes { Permissions = 0x4000 | 0x1ED, Size = d.IsReady ? (ulong)d.TotalSize : null })).ToList();
+                new FileAttributes { Permissions = 0x4000 | 0x1ED, Size = DriveSize(d) })).ToList();
         }
         var dir = new DirectoryInfo(path);
         if (!dir.Exists) throw new DirectoryNotFoundException($"“{LastComponent(path)}” doesn't exist.");
@@ -74,11 +74,26 @@ public sealed class LocalOps : IFileSystemOps
         return result;
     }
 
+    /// <summary>
+    /// A drive's name as Explorer shows it. A network drive is never asked (its server may be away, and Windows would
+    /// wait for it): it's just "Network Drive (Z:)".
+    /// </summary>
     static string DriveLabel(DriveInfo d)
     {
         var letter = d.Name.TrimEnd('\\');
-        try { return d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({letter})" : $"Local Disk ({letter})"; }
+        try
+        {
+            if (d.DriveType == DriveType.Network) return $"Network Drive ({letter})";
+            var kind = d.DriveType switch { DriveType.Removable => "USB Drive", DriveType.CDRom => "DVD Drive", _ => "Local Disk" };
+            return d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({letter})" : $"{kind} ({letter})";
+        }
         catch { return letter; }
+    }
+
+    static ulong? DriveSize(DriveInfo d)
+    {
+        try { return d.DriveType != DriveType.Network && d.IsReady ? (ulong)d.TotalSize : null; }
+        catch { return null; }
     }
 
     public static FileEntry Entry(FileSystemInfo info)

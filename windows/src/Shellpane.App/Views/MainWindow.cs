@@ -498,7 +498,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
                 await Dialogs.Dialogs.InformAsync($"Couldn't reconnect {share.Title}", e.Message);
                 return;
             }
-            _sidebar.Refresh();
+            _sidebar.RefreshSharesAndDrives();
         }
         await OpenLocalAsync(share.Root, newTab);
     }
@@ -507,7 +507,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
     {
         var dialog = new ShareDialog(App, path, letter);
         await dialog.ShowAsync<object>(this);
-        _sidebar.Refresh();
+        _sidebar.RefreshSharesAndDrives();
         if (dialog.Result is NetworkShare share) await OpenLocalAsync(share.Root);
     }
 
@@ -541,7 +541,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         App.Log.Record(LogOperation.Disconnect, share.RemotePath, message: "Network drive " + (share.DriveLetter ?? "(no letter)"));
         foreach (var pane in _area.Panes.Values.Where(p => p.Location is Location.Local && IsUnder(p.CurrentPath, share)))
             await pane.NavigateAsync(Location.ThisPC, LocalOps.Root);
-        _sidebar.Refresh();
+        _sidebar.RefreshSharesAndDrives();
     }
 
     static bool IsUnder(string path, NetworkShare share)
@@ -652,7 +652,10 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         """);
 
     static Task AboutAsync() => Dialogs.Dialogs.InformAsync("Shellpane for Windows",
-        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}. A file manager for people who live in SSH. " +
+        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}" +
+        (StartupTrace.TimeToReady is TimeSpan ready ? $" · opened in {ready.TotalSeconds:0.0} s" : "") + ". A file manager for people who live in SSH. " +
         $"It runs Windows' own OpenSSH ({SshCommand.Executable}), so your ~/.ssh/config, keys and agent work as they do in a terminal. " +
-        "Free and open source (MIT). No analytics: the only connections it makes are the SSH connections you open.");
+        "Free and open source (MIT). No analytics: the only connections it makes are the SSH connections you open.",
+        $"How this launch went (also in {StartupTrace.LogPath}):\n{StartupTrace.Text}\n\nCrash log: {CrashGuard.LogPath}",
+        "Copy Details", $"Shellpane {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} on {Environment.OSVersion}\n{StartupTrace.Text}");
 }
