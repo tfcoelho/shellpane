@@ -54,6 +54,16 @@ jobs:
           name: windows-screenshots
           path: ${{ runner.temp }}\screenshots
           if-no-files-found: ignore
+      - name: Screenshots in the log (for reviewers who can't download artifacts)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem "${{ runner.temp }}\screenshots" -Filter "windows-*.png" -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Output "BEGIN-PNG $($_.Name)"
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Output ("PNG:" + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
+            Write-Output "END-PNG $($_.Name)"
+          }
       - name: Build Shellpane-windows-x64.zip
         shell: pwsh
         run: ./windows/build.ps1
