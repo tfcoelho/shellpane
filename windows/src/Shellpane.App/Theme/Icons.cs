@@ -70,7 +70,7 @@ public static class Icons
     {
         [Back] = "\uE72B", [Forward] = "\uE72A", [Up] = "\uE74A", [Refresh] = "\uE72C", [Plus] = "\uE710", [Close] = "\uE711",
         [Search] = "\uE721", [Filter] = "\uE71C", [Star] = "\uE734", [Home] = "\uE80F", [Folder] = "\uE8B7", [Sync] = "\uE895",
-        [Terminal] = "\uE756", [Info] = "\uE946", [Pause] = "\uE769", [Play] = "\uE768", [Split] = "\uE89F", [Server] = "\uE968",
+        [Terminal] = "\uE756", [Info] = "\uE946", [Pause] = "\uE769", [Play] = "\uE768", [Split] = "\uE89F",
         [Transfer] = "\uE8AB", [Share] = "\uE8CE", [Drive] = "\uEDA2", [Desktop] = "\uE7F4", [Download] = "\uE896",
         [Document] = "\uE8A5", [Key] = "\uE8D7", [Globe] = "\uE774", [Cloud] = "\uE753", [Warning] = "\uE7BA", [Link] = "\uE71B",
         [Cut] = "\uE8C6", [Copy] = "\uE8C8", [Paste] = "\uE77F", [Rename] = "\uE8AC", [Delete] = "\uE74D", [NewFolder] = "\uE8F4",

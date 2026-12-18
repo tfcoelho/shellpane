@@ -261,7 +261,10 @@ public sealed class Sidebar : UserControl
                     break;
             }
             var bookmark = b;
-            Row(b.Name, Icons.ForName(b.Icon, Icons.Folder), colour, n => _host.OpenBookmarkAsync(bookmark, n), where,
+            // A folder on this PC keeps Windows' own icon for it, unless you picked one.
+            var shell = b.Place is Place.Local && b.Icon == null ? ShellIcons.ForLocal(b.Path.Length == 0 ? "C:\\" : b.Path, true) : null;
+            if (b.Place is Place.Local && b.Path.Length == 0) shell = ShellIcons.ForStock(ShellIcons.Stock.ThisPC);
+            Row(b.Name, Icons.ForName(b.Icon, Icons.Folder), colour, n => _host.OpenBookmarkAsync(bookmark, n), where, image: shell,
                 menu: Menu(
                     ("Open in New Tab", () => _ = _host.OpenBookmarkAsync(bookmark, true)),
                     ("Rename…", () => _ = RenameBookmarkAsync(bookmark)),

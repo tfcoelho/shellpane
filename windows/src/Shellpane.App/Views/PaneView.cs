@@ -173,6 +173,12 @@ public sealed class PaneView : UserControl
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
         };
         _crumbBar.Res(Border.BorderBrushProperty, "SpBorder");
+        _crumbBar.LayoutUpdated += (_, _) =>
+        {
+            if (!_crumbsToEnd || _crumbBar.Child is not ScrollViewer sv || sv.Extent.Width <= 0) return;
+            _crumbsToEnd = false;
+            if (sv.Extent.Width > sv.Viewport.Width) sv.Offset = new Vector(sv.Extent.Width - sv.Viewport.Width, 0);
+        };
         _crumbBar.Res(Border.BackgroundProperty, "SpBg");
         _crumbBar.PointerPressed += (_, e) => { if (e.Source == _crumbBar || e.Source is ScrollViewer) EditPath(); };
         _filterBox.TextChanged += (_, _) => ApplyFilter();
@@ -721,7 +727,7 @@ public sealed class PaneView : UserControl
         if (OperatingSystem.IsWindows()) parts.Add(("This PC", ""));
         if (CurrentPath.Length == 0) return parts;
         var root = Path.GetPathRoot(CurrentPath) ?? "";
-        if (root.Length > 0) parts.Add((root.TrimEnd('\\', '/') is var r2 && r2.Length > 0 ? r2 : root, root));
+        if (root.Length > 0) parts.Add((DriveTitle(root), root));
         var path = root;
         foreach (var segment in CurrentPath[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -730,6 +736,22 @@ public sealed class PaneView : UserControl
         }
         return parts;
     }
+
+    /// <summary>"Windows (C:)" or "Local Disk (C:)", as Explorer names a drive; "\\nas\media" for a share.</summary>
+    static string DriveTitle(string root)
+    {
+        var letter = root.TrimEnd('\\', '/');
+        if (!OperatingSystem.IsWindows() || letter.Length != 2) return letter.Length > 0 ? letter : root;
+        try
+        {
+            var d = new DriveInfo(root);
+            if (d.DriveType != DriveType.Network && d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel)) return $"{d.VolumeLabel} ({letter})";
+            return d.DriveType == DriveType.Network ? $"Network Drive ({letter})" : $"Local Disk ({letter})";
+        }
+        catch { return letter; }
+    }
+
+    bool _crumbsToEnd;
 
     void RenderCrumbs()
     {
@@ -755,8 +777,8 @@ public sealed class PaneView : UserControl
             b.Click += (_, _) => _ = NavigateAsync(Location, target);
             _crumbs.Children.Add(b);
         }
-        // Long paths: keep the end (where you are) in view.
-        Dispatcher.UIThread.Post(() => (_crumbBar.Child as ScrollViewer)?.ScrollToEnd(), DispatcherPriority.Background);
+        // Long paths: keep the end (where you are) in view, once the parts have been measured.
+        _crumbsToEnd = true;
     }
 
     void UpdateNavButtons()
