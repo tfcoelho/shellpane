@@ -25,6 +25,8 @@ public sealed class FileRow : INotifyPropertyChanged
 
     public FileEntry Entry { get; }
     public bool IsDrive { get; }
+    /// <summary>In search results: the folder it was found in, relative to where the search started.</summary>
+    public string Folder { get; init; } = "";
     public string Name => Entry.Name;
     public bool IsDirectory => Entry.IsDirectory;
     public bool IsLink => Entry.Attributes.FileType == FileType.Symlink;
@@ -113,5 +115,6 @@ sealed class RowComparer(Func<FileRow, FileRow, int> compare) : System.Collectio
     public static readonly RowComparer ByName = new((a, b) => FoldersFirst(a, b) is var f and not 0 ? f : NaturalComparer.Instance.Compare(a.Name, b.Name));
     public static readonly RowComparer BySize = new((a, b) => a.SizeSort.CompareTo(b.SizeSort) is var s and not 0 ? s : NaturalComparer.Instance.Compare(a.Name, b.Name));
     public static readonly RowComparer ByDate = new((a, b) => a.ModifiedSort.CompareTo(b.ModifiedSort) is var s and not 0 ? s : NaturalComparer.Instance.Compare(a.Name, b.Name));
+    public static readonly RowComparer ByFolder = new((a, b) => NaturalComparer.Instance.Compare(a.Folder, b.Folder) is var f and not 0 ? f : ByName.Compare(a, b));
     public static readonly RowComparer ByKind = new((a, b) => FoldersFirst(a, b) is var f and not 0 ? f : string.Compare(a.Kind, b.Kind, StringComparison.CurrentCultureIgnoreCase) is var k and not 0 ? k : NaturalComparer.Instance.Compare(a.Name, b.Name));
 }

@@ -57,6 +57,9 @@ public sealed class AppServices
     public TransferQueue Transfers { get; }
     public RemoteEditing Editing { get; }
 
+    /// <summary>Windows' network drives and shares. Replaceable for tests and screenshots.</summary>
+    public Shellpane.Core.Shares.INetworkShares Shares { get; set; } = Shellpane.Core.Shares.NetworkShares.ForThisSystem();
+
     /// <summary>Dev and test hook: an ssh_config to use instead of ~/.ssh/config (passed to ssh as -F).</summary>
     public string? SshConfigFile { get; } = Environment.GetEnvironmentVariable("SHELLPANE_SSH_CONFIG");
 

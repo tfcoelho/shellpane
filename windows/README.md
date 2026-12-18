@@ -32,6 +32,14 @@ versions (Settings › System › Optional features › OpenSSH Client). Shellpa
   View › Layout; drag the dividers to resize.
 - **Keyboard first.** Space or Insert marks files, F5 copies to the other pane, F6 moves, F4 edits on the server,
   F2 renames, F7 makes a folder, F8 or Delete deletes, `/` filters, Ctrl+L types a path. F1 lists them all.
+- **Find (Ctrl+F)** by name or pattern (`*.log`) in a folder and everything below it, on this PC or a server. The
+  results stay in the pane, so you can open, copy, move, rename or delete them there; Esc goes back.
+- **Tabs with favourites.** Right-click a tab (or click ★ on the tab bar) to add its folder to Favorite Folders, or
+  to open any favourite folder in that tab; plus new, duplicate and close other tabs.
+- **Network shares.** Mapped drives and `\\server\share` connections in the sidebar with their status, including
+  remembered ones that aren't connected right now (click to reconnect). Map Network Drive (with a drive letter or
+  none, reconnect at sign-in, another username if the server needs one) and Disconnect from the same place.
+  SSHFS-Win drives show up here too.
 - **Drag and drop** between panes (Shift to move), or from Explorer into any pane to upload.
 - **Transfers** you can pause and stop, with a question when a file is already there (replace, skip, keep both,
   replace if newer, for one or for all), folder dates kept, bandwidth limits in Settings.

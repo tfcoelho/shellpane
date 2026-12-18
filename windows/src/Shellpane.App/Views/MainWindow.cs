@@ -8,6 +8,7 @@ using Shellpane.App.Dialogs;
 using Shellpane.App.Services;
 using Shellpane.App.Theme;
 using Shellpane.Core;
+using Shellpane.Core.Shares;
 using Shellpane.Core.Ssh;
 using Shellpane.Core.Storage;
 using Shellpane.Core.Transfer;
@@ -78,6 +79,8 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         Content = dock;
 
         Opened += (_, _) => first.FocusList();
+        // Drives mapped or dropped elsewhere (Explorer, net use, a VPN going away) show up when you come back.
+        Activated += (_, _) => _sidebar.RefreshShares();
         AddHandler(KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
@@ -107,6 +110,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
                 Top("_File",
                     Item("Connect to Server…", () => _ = ConnectDialogAsync(), "Ctrl+K"),
                     Item("Add Server…", () => EditServer(null)),
+                    Item("Map Network Drive…", () => _ = MapShareAsync()),
                     Sep(),
                     Item("New Tab", () => _active.NewTab(), "Ctrl+T"),
                     Item("Close Tab or Pane", CloseTabOrPane, "Ctrl+W"),
@@ -149,6 +153,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
                     Item("Enclosing Folder", () => _ = _active.GoUpAsync(), "Alt+Up"),
                     Sep(),
                     Item("Go to Path…", () => _active.EditPath(), "Ctrl+L"),
+                    Item("Find…", () => _active.StartFind(), "Ctrl+F"),
                     Item("Home", () => _ = OpenLocalAsync(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))),
                     Item("This PC", () => _ = OpenLocalAsync(LocalOps.Root)),
                     Sep(),
@@ -169,6 +174,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         Action? action = (e.Key, ctrl, shift, alt) switch
         {
             (Key.K, true, false, false) => () => _ = ConnectDialogAsync(),
+            (Key.F, true, false, false) => () => _active.StartFind(),
             (Key.T, true, false, false) => () => _active.NewTab(),
             (Key.W, true, false, false) => CloseTabOrPane,
             (Key.H, true, false, false) => ToggleHidden,
@@ -409,6 +415,76 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         if (session != null) (await Target(false, new Location.Remote(session), session.Home)).FocusList();
     }
 
+    // Network shares
+
+    public async Task OpenShareAsync(NetworkShare share, bool newTab = false)
+    {
+        if (!share.IsConnected)
+        {
+            // A remembered drive whose server was away: connect it again, asking for a login only if Windows needs one.
+            try { await Task.Run(() => App.Shares.Map(share.RemotePath, share.DriveLetter, share.IsPersistent)); }
+            catch (ShareException e) when (e.NeedsCredentials)
+            {
+                await MapShareAsync(share.RemotePath, share.DriveLetter);  // the dialog asks for the login
+                return;
+            }
+            catch (Exception e)
+            {
+                await Dialogs.Dialogs.InformAsync($"Couldn't reconnect {share.Title}", e.Message);
+                return;
+            }
+            _sidebar.Refresh();
+        }
+        await OpenLocalAsync(share.Root, newTab);
+    }
+
+    public async Task MapShareAsync(string? path = null, string? letter = null)
+    {
+        var dialog = new ShareDialog(App, path, letter);
+        await dialog.ShowAsync<object>(this);
+        _sidebar.Refresh();
+        if (dialog.Result is NetworkShare share) await OpenLocalAsync(share.Root);
+    }
+
+    public async Task DisconnectShareAsync(NetworkShare share)
+    {
+        var d = new DialogWindow(share.IsConnected ? $"Disconnect {share.Title}?" : $"Forget {share.Title}?",
+            share.IsConnected ? "Files stay on the server. Panes showing it go back to This PC." : "Windows stops trying to reconnect it at sign-in.");
+        var forget = new CheckBox { Content = "Don't reconnect it when I sign in", IsChecked = true, IsVisible = share.IsPersistent && share.IsConnected };
+        d.AddContent(forget);
+        d.AddButton("Cancel", null, isCancel: true);
+        d.AddButton(share.IsConnected ? "Disconnect" : "Forget", "ok", isDefault: true);
+        if (await d.ShowAsync<string>() != "ok") return;
+        var name = share.DriveLetter ?? share.RemotePath;
+        var keepRemembered = share.IsConnected && share.IsPersistent && forget.IsChecked != true;
+        try
+        {
+            await Task.Run(() => App.Shares.Disconnect(name, force: false, forget: !keepRemembered));
+        }
+        catch (ShareException e) when (e.FilesOpen)
+        {
+            if (!await Dialogs.Dialogs.ConfirmAsync($"Files on {share.Title} are open", "Disconnect anyway? Apps using them may lose unsaved changes.", "Disconnect Anyway", danger: true))
+                return;
+            try { await Task.Run(() => App.Shares.Disconnect(name, force: true, forget: !keepRemembered)); }
+            catch (Exception again) { await Dialogs.Dialogs.InformAsync($"Couldn't disconnect {share.Title}", again.Message); return; }
+        }
+        catch (Exception e)
+        {
+            await Dialogs.Dialogs.InformAsync($"Couldn't disconnect {share.Title}", e.Message);
+            return;
+        }
+        App.Log.Record(LogOperation.Disconnect, share.RemotePath, message: "Network drive " + (share.DriveLetter ?? "(no letter)"));
+        foreach (var pane in _area.Panes.Values.Where(p => p.Location is Location.Local && IsUnder(p.CurrentPath, share)))
+            await pane.NavigateAsync(Location.ThisPC, LocalOps.Root);
+        _sidebar.Refresh();
+    }
+
+    static bool IsUnder(string path, NetworkShare share)
+    {
+        bool Starts(string root) => path.StartsWith(root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        return (share.DriveLetter != null && Starts(share.DriveLetter)) || Starts(share.RemotePath);
+    }
+
     public void EditServer(Favorite? favorite, string? alias = null) => _ = EditServerAsync(favorite, alias);
 
     async Task EditServerAsync(Favorite? favorite, string? alias)
@@ -501,6 +577,8 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         Ctrl+K  connect · Ctrl+T  new tab · Ctrl+W  close tab or pane
         Ctrl+\  pane on the right · Ctrl+Shift+\  pane below · Alt+1…6  go to pane
         Ctrl+H  hidden files · Ctrl+D  favorite folder · Ctrl+R  reload
+        Ctrl+F  find in this folder and below (Esc goes back)
+        Right-click a tab, or ★ on the tab bar, for favorite folders
         Ctrl+Alt+Y  sync folders · Ctrl+Alt+T  terminal here · Ctrl+Alt+A  activity
         Drag files between panes to copy (hold Shift to move), or in from Explorer.
         """);

@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Shellpane.App.Services;
 using Shellpane.App.Theme;
+using Shellpane.Core.Shares;
 using Shellpane.Core.Storage;
 
 namespace Shellpane.App.Views;
@@ -19,6 +20,9 @@ public interface ISidebarHost
     Task OpenBookmarkAsync(Bookmark bookmark, bool newTab = false);
     void EditServer(Favorite? favorite, string? alias = null);
     void OpenSynclet(Synclet synclet);
+    Task OpenShareAsync(NetworkShare share, bool newTab = false);
+    Task MapShareAsync(string? path = null, string? letter = null);
+    Task DisconnectShareAsync(NetworkShare share);
 }
 
 /// <summary>This PC, Favorite Folders, Servers (in groups), SSH config hosts and saved syncs.</summary>
@@ -44,6 +48,7 @@ public sealed class Sidebar : UserControl
     {
         _stack.Children.Clear();
         ThisPC();
+        Shares();
         Bookmarks();
         Servers();
         ConfigHosts();
@@ -138,7 +143,7 @@ public sealed class Sidebar : UserControl
         if (Directory.Exists(downloads)) Row("Downloads", Icons.Download, null, n => _host.OpenLocalAsync(downloads, n), downloads);
         if (OperatingSystem.IsWindows())
         {
-            foreach (var d in DriveInfo.GetDrives())
+            foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType != DriveType.Network))  // those are under Network Shares
             {
                 string label;
                 try { label = d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel) ? $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})" : d.Name.TrimEnd('\\'); }
@@ -148,6 +153,57 @@ public sealed class Sidebar : UserControl
             }
         }
         else Row("/", Icons.Drive, null, n => _host.OpenLocalAsync("/", n));
+    }
+
+    IReadOnlyList<NetworkShare> _shares = [];
+
+    /// <summary>The shares as Windows has them now. Cheap; the window calls it when it comes to the front.</summary>
+    public void RefreshShares()
+    {
+        IReadOnlyList<NetworkShare> now;
+        try { now = App.Shares.List(); } catch { now = []; }
+        if (!now.SequenceEqual(_shares)) Refresh();
+    }
+
+    void Shares()
+    {
+        try { _shares = App.Shares.List(); } catch { _shares = []; }
+        if (_shares.Count == 0 && !OperatingSystem.IsWindows()) return;
+        var add = Icons.Button(Icons.Plus, "Map a network drive", () => _ = _host.MapShareAsync(), 12);
+        add.Padding = new Thickness(4);
+        Header("Network Shares", add);
+        if (_shares.Count == 0)
+        {
+            var hint = new TextBlock
+            {
+                Text = "Map a shared folder or NAS with +.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(8, 2, 8, 4),
+            };
+            hint.Res(TextBlock.ForegroundProperty, "SpTextMuted");
+            _stack.Children.Add(hint);
+            return;
+        }
+        foreach (var share in _shares)
+        {
+            var sh = share;
+            var tip = sh.RemotePath + (sh.IsConnected ? "" : " · not connected (click to reconnect)") + (sh.IsPersistent ? " · reconnects at sign-in" : "");
+            var items = new List<(string, Action?)>
+            {
+                ("Open", () => _ = _host.OpenShareAsync(sh)),
+                ("Open in New Tab", () => _ = _host.OpenShareAsync(sh, newTab: true)),
+            };
+            if (!sh.IsConnected) items.Add(("Reconnect", () => _ = _host.OpenShareAsync(sh)));
+            items.Add(("Copy Path", () => _ = CopyAsync(sh.RemotePath)));
+            items.Add(("-", null));
+            items.Add((sh.IsConnected ? "Disconnect…" : "Forget…", () => _ = _host.DisconnectShareAsync(sh)));
+            var row = Row(sh.Title, sh.IsSshfs ? Icons.Terminal : Icons.Share, null, n => _host.OpenShareAsync(sh, n), tip, sh.IsConnected,
+                          Menu(items.ToArray()), iconKey: sh.IsConnected ? "SpAccentText" : "SpTextMuted");
+            if (!sh.IsConnected) row.Opacity = 0.6;
+        }
+    }
+
+    async Task CopyAsync(string text)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb) await cb.SetTextAsync(text);
     }
 
     void Bookmarks()
