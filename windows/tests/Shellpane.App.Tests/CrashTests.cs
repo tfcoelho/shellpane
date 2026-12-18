@@ -35,6 +35,10 @@ public class CrashTests
 /// <summary>Click everything, open every menu and layout, and fail on any error the safety net has to catch.</summary>
 public class ExerciseEverythingTests
 {
+    static string Describe(Avalonia.Controls.Button b) =>
+        (Avalonia.Controls.ToolTip.GetTip(b) as string) ??
+        string.Join(" ", Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(b).OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text));
+
     [AvaloniaFact]
     public async Task EveryButtonMenuAndLayoutRunsWithoutErrors()
     {
@@ -104,7 +108,19 @@ public class ExerciseEverythingTests
             foreach (var b in buttons)
             {
                 if (b.Parent == null) continue;  // gone with an earlier rebuild
-                b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                try { b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent)); }
+                catch (Exception e) { caught.Add($"clicking {Describe(b)}: {e}"); }
+                await Step();
+            }
+            // Again after the sidebar has been redrawn (it is, after connecting or when shares change).
+            app.NotifySavedItemsChanged();
+            await Ui.Settle(100);
+            foreach (var b in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(w).OfType<Avalonia.Controls.Button>()
+                         .Where(b => b.IsEffectivelyVisible && b.IsEffectivelyEnabled && Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Sidebar>(b) != null).ToList())
+            {
+                if (b.Parent == null) continue;
+                try { b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent)); }
+                catch (Exception e) { caught.Add($"clicking {Describe(b)} after a redraw: {e}"); }
                 await Step();
             }
             await Ui.Settle(300);

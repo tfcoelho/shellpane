@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -291,8 +292,13 @@ public sealed class Sidebar : UserControl
     {
         var add = Icons.Button(Icons.Plus, "Add a server", () => { }, 12);
         add.Padding = new Thickness(4);
-        add.ContextMenu = Menu(("Add Server…", () => _host.EditServer(null)), ("New Group…", () => _ = NewGroupAsync()));
-        add.Click += (_, _) => add.ContextMenu.Open(add);
+        // A fresh menu each time: one kept on the button breaks once the sidebar has been redrawn.
+        add.Click += (_, _) =>
+        {
+            var menu = Menu(("Add Server…", () => _host.EditServer(null)), ("New Group…", () => _ = NewGroupAsync()));
+            menu.Placement = PlacementMode.BottomEdgeAlignedRight;
+            menu.Open(add);
+        };
         Header("Servers", add);
         var favorites = SafeFavorites();
         List<FavoriteGroup> groups;
