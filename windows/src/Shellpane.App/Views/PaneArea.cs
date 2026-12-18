@@ -34,9 +34,14 @@ public sealed class PaneArea : Decorator
 
     public void Rebuild()
     {
-        // Panes are reused: detach them from their old parents first.
+        // Panes are reused: detach them from their old parents first. A lone pane sits directly in this decorator,
+        // so let go of the old tree as a whole before taking panes out of its grids.
+        Child = null;
         foreach (var p in _panes.Values)
-            if (p.Parent is Panel old) old.Children.Remove(p);
+        {
+            if (p.Parent is Panel panel) panel.Children.Remove(p);
+            else if (p.Parent is Decorator d) d.Child = null;
+        }
         Child = Build(Layout, []);
     }
 

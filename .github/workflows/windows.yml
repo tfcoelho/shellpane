@@ -67,6 +67,31 @@ jobs:
       - name: Build Shellpane-windows-x64.zip
         shell: pwsh
         run: ./windows/build.ps1
+      - name: Startup time and crash check (the real Shellpane.exe, three build styles, three launches each)
+        shell: pwsh
+        run: |
+          $root = "windows/src"
+          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/plain" -p:EnableCompressionInSingleFile=false | Out-Null
+          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/r2r" -p:EnableCompressionInSingleFile=false -p:PublishReadyToRun=true | Out-Null
+          $variants = @{ "shipped (compressed)" = "windows/dist/Shellpane"; "uncompressed" = "$env:RUNNER_TEMP/plain"; "ReadyToRun, uncompressed" = "$env:RUNNER_TEMP/r2r" }
+          foreach ($name in $variants.Keys) {
+            $dir = $variants[$name]
+            $size = [math]::Round((Get-Item "$dir/Shellpane.exe").Length / 1MB, 1)
+            Write-Output "===== $name ($size MB)"
+            for ($i = 1; $i -le 3; $i++) {
+              $trace = "$env:RUNNER_TEMP/trace-$i.txt"
+              Remove-Item $trace -ErrorAction SilentlyContinue
+              $env:SHELLPANE_STARTUP_TRACE = $trace
+              $env:SHELLPANE_EXIT_AFTER_START = "1"
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $p = Start-Process "$dir/Shellpane.exe" -PassThru
+              if (-not $p.WaitForExit(120000)) { Write-Output "launch $i did not finish in 2 minutes"; $p.Kill() }
+              Write-Output "--- launch $i: exit code $($p.ExitCode), $($sw.ElapsedMilliseconds) ms in all"
+              if (Test-Path $trace) { Get-Content $trace } else { Write-Output "(no trace: it stopped before showing the window)" }
+            }
+          }
+          $log = Join-Path $env:LOCALAPPDATA "Shellpane/crash.log"
+          if (Test-Path $log) { Write-Output "===== crash.log"; Get-Content $log }
       - uses: actions/upload-artifact@v4
         with:
           name: Shellpane-windows-x64

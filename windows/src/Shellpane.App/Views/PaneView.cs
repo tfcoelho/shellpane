@@ -478,7 +478,9 @@ public sealed class PaneView : UserControl
             if (cts.IsCancellationRequested) return;
             _all = entries;
             HideOverlay();
+            if (!_firstListed) StartupTrace.Mark($"pane listed {entries.Count} items in {tab.Path}");
             Fill(keep);
+            if (!_firstListed) { StartupTrace.Mark("pane filled"); _firstListed = true; }
         }
         catch (Exception e) when (!cts.IsCancellationRequested)
         {
@@ -1232,15 +1234,24 @@ public sealed class PaneView : UserControl
     bool CanWrite => !IsThisPCRoot;
 
     bool _editRequested;
+    bool _firstListed;
 
     /// <summary>F2: the name becomes editable right in the list, as in Explorer.</summary>
     public void BeginRename()
     {
         if (!CanWrite || _grid.SelectedItem is not FileRow row || row.IsDrive ) return;
-        _grid.ScrollIntoView(row, _grid.Columns[0]);
-        _grid.CurrentColumn = _grid.Columns[0];
-        _editRequested = true;
-        _grid.BeginEdit();
+        try
+        {
+            _grid.ScrollIntoView(row, _grid.Columns[0]);
+            _grid.CurrentColumn = _grid.Columns[0];
+            _editRequested = true;
+            if (!_grid.BeginEdit()) _editRequested = false;
+        }
+        catch (Exception e)
+        {
+            _editRequested = false;
+            CrashGuard.Log("rename", e);
+        }
     }
 
     void OnBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
@@ -1572,7 +1583,7 @@ public sealed class PaneView : UserControl
         {
             Add("Open", () => _ = OpenSelectionAsync(), null, "Enter");
             if (row.IsDirectory || row.IsDrive) Add("Open in new tab", () => NewTab(Location, row.Entry.Path));
-            if (file && local) Add("Open with…", () => ShellVerbs.OpenWith(row.Entry.Path));
+            if (file && local) Add("Open with…", () => { try { ShellVerbs.OpenWith(row.Entry.Path); } catch (Exception ex) { _ = Dialogs.Dialogs.InformAsync("Couldn't open it", ex.Message); } });
             if (file && !local) Add("Edit (saves back to the server)", () => _ = EditSelectionAsync(), Icons.Rename);
             if (_search != null) Add("Open file location", () => _ = ShowInFolderAsync(row.Entry), Icons.Folder);
             Sep();
@@ -1600,7 +1611,7 @@ public sealed class PaneView : UserControl
             Add("Refresh", () => _ = ReloadAsync(), Icons.Refresh, App.CommanderKeys ? "Ctrl+R" : "F5");
             Sep();
             Add("Open in Terminal", CanWrite ? OpenTerminal : null, Icons.Terminal);
-            if (local && CanWrite) Add("Show in Explorer", () => Launcher.Reveal(CurrentPath), Icons.Folder);
+            if (local && CanWrite) Add("Show in Explorer", () => { try { Launcher.Reveal(CurrentPath); } catch (Exception ex) { _ = Dialogs.Dialogs.InformAsync("Couldn't open Explorer", ex.Message); } }, Icons.Folder);
         }
         var menu = new ContextMenu { ItemsSource = items };
         menu.Open(_grid);
@@ -1640,6 +1651,12 @@ public sealed class PaneView : UserControl
     static readonly Dictionary<string, (PaneView Pane, List<FileEntry> Entries)> Drags = new();
 
     async void OnPointerMoved(object? sender, PointerEventArgs e)
+    {
+        try { await StartDragAsync(e); }
+        catch (Exception ex) { CrashGuard.Log("drag", ex); }  // a failed drag just doesn't happen
+    }
+
+    async Task StartDragAsync(PointerEventArgs e)
     {
         if (_dragStart is not Point start || !e.GetCurrentPoint(_grid).Properties.IsLeftButtonPressed) return;
         var p = e.GetPosition(_grid);
@@ -1686,6 +1703,16 @@ public sealed class PaneView : UserControl
     }
 
     void OnDrop(object? sender, DragEventArgs e)
+    {
+        try { Drop(e); }
+        catch (Exception ex)
+        {
+            CrashGuard.Log("drop", ex);
+            _ = Dialogs.Dialogs.InformAsync("Couldn't copy what was dropped", ex.Message);
+        }
+    }
+
+    void Drop(DragEventArgs e)
     {
         if (DropTarget(e) is not var (to, folder)) return;
         if (e.Data.Get(DragFormat) is string key && Drags.TryGetValue(key, out var drag))

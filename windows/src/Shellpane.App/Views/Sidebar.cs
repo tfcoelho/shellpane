@@ -48,13 +48,13 @@ public sealed class Sidebar : UserControl
     public void Refresh()
     {
         _stack.Children.Clear();
-        ThisPC();
-        Bookmarks();
-        Drives();
-        Shares();
-        Servers();
-        ConfigHosts();
-        Syncs();
+        StartupTrace.Time("sidebar: Home and Quick access", ThisPC);
+        StartupTrace.Time("sidebar: Favorites", Bookmarks);
+        StartupTrace.Time("sidebar: This PC drives", Drives);
+        StartupTrace.Time("sidebar: Network", Shares);
+        StartupTrace.Time("sidebar: Servers", Servers);
+        StartupTrace.Time("sidebar: SSH config", ConfigHosts);
+        StartupTrace.Time("sidebar: Syncs", Syncs);
     }
 
     // Sections
@@ -107,10 +107,10 @@ public sealed class Sidebar : UserControl
         if (tip != null) ToolTip.SetTip(b, tip);
         if (open != null)
         {
-            b.Click += async (_, _) => await open(false);
-            b.AddHandler(PointerReleasedEvent, async (_, e) =>
+            b.Click += (_, _) => CrashGuard.Run(() => open(false), "sidebar: " + label);
+            b.AddHandler(PointerReleasedEvent, (_, e) =>
             {
-                if (e.InitialPressMouseButton == MouseButton.Middle) await open(true);  // middle click: a new tab
+                if (e.InitialPressMouseButton == MouseButton.Middle) CrashGuard.Run(() => open(true), "sidebar: " + label);  // middle click: a new tab
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         }
         _stack.Children.Add(b);

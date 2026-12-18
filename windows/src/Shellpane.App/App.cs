@@ -13,6 +13,8 @@ public sealed class App : Application
 {
     public override void Initialize()
     {
+        StartupTrace.Mark("App.Initialize: Avalonia is up");
+        CrashGuard.Install();
         Name = "Shellpane";
         var fluent = new FluentTheme();
         // The brand teal as Fluent's accent (selection, default buttons, focus), in both appearances.
@@ -26,14 +28,28 @@ public sealed class App : Application
             Resources["ContentControlThemeFontFamily"] = new Avalonia.Media.FontFamily("Segoe UI Variable Text, Segoe UI, $Default");
         Styles.Add(Palette.ExtraStyles());
         RequestedThemeVariant = ThemeVariant.Default;  // follows Windows' light or dark mode
+        StartupTrace.Mark("themes and styles loaded");
     }
 
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var services = AppServices.Create();
-            var window = new MainWindow(services);
+            var services = StartupTrace.Time("services (database, settings)", AppServices.Create);
+            var window = StartupTrace.Time("main window built", () => new MainWindow(services));
+            window.Opened += (_, _) =>
+            {
+                StartupTrace.Mark("window opened");
+                Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+                {
+                    StartupTrace.Mark("first idle (on screen)");
+                    if (!StartupTrace.ExitWhenStarted) { StartupTrace.Save(); return; }
+                    await Task.Delay(1500);
+                    StartupTrace.Mark("1.5 s later");
+                    StartupTrace.Save();
+                    desktop.Shutdown();
+                }, Avalonia.Threading.DispatcherPriority.ApplicationIdle);
+            };
             desktop.MainWindow = window;
             desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnMainWindowClose;
             desktop.ShutdownRequested += (_, _) => services.Shutdown();

@@ -324,6 +324,8 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         if (!_active.CloseTab()) ClosePane(_active);
     }
 
+    internal void ApplyPresetForTest(LayoutPreset preset) => ApplyPreset(preset);
+
     void ApplyPreset(LayoutPreset preset)
     {
         var existing = _area.Ordered.ToList();

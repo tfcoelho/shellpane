@@ -55,11 +55,16 @@ public static class ShellIcons
         {
             if (TypeCache.TryGetValue(key, out var cached)) return cached;
         }
-        var info = new SHFILEINFO();
-        var probe = isDirectory ? "folder" : "file" + Extension(name);
-        var ok = SHGetFileInfo(probe, isDirectory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(),
-                               SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES) != IntPtr.Zero;
-        var type = ok && !string.IsNullOrEmpty(info.szTypeName) ? info.szTypeName : null;
+        string? type = null;
+        try
+        {
+            var info = new SHFILEINFO();
+            var probe = isDirectory ? "folder" : "file" + Extension(name);
+            var ok = SHGetFileInfo(probe, isDirectory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(),
+                                   SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES) != IntPtr.Zero;
+            type = ok && !string.IsNullOrEmpty(info.szTypeName) ? info.szTypeName : null;
+        }
+        catch { }
         lock (TypeCache) TypeCache[key] = type;
         return type;
     }
