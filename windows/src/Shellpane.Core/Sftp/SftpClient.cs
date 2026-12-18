@@ -47,7 +47,10 @@ public sealed partial class SftpClient : IDisposable
         var w = new WireWriter();
         w.Byte((byte)PacketType.Init);
         w.UInt32(3);
+        // If the program has already exited, the send fails; the reader then reports why it exited (ssh's own words),
+        // which says more than "closed while sending", so leave the waiter to it.
         try { await Transport.SendAsync(w.Framed()).ConfigureAwait(false); }
+        catch (SftpConnectionClosedException) { }
         catch (Exception e) { TakeVersionWaiter()?.TrySetException(e); }
         var (version, ext) = await waiter.Task.ConfigureAwait(false);
         if (version < 3) throw new SftpException($"The server sent an unexpected reply: server speaks SFTP version {version}");

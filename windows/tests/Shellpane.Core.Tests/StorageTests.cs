@@ -122,9 +122,12 @@ public class StorageTests
         using var db = Db();
         var store = new SyncletsStore(db);
         var o = new SyncOptions { Direction = SyncDirection.RightToLeft, Excludes = ["*.log", "node_modules"], TimeOffset = 3600, UpdateBy = SyncUpdateBy.DateOrSize };
-        var s = new Synclet(Synclet.NewId(), "Site", null, OperatingSystem.IsWindows() ? @"C:\site" : "/site", null, "/srv", o);
+        // Both sides on this PC, in this system's own spelling.
+        var s = new Synclet(Synclet.NewId(), "Site", null, OperatingSystem.IsWindows() ? @"C:\site" : "/site", null,
+                            OperatingSystem.IsWindows() ? @"D:\backup\site" : "/srv", o);
         store.Save(s);
         Assert.Equal(s, store.All().Single());
+        Assert.StartsWith("/", db.Query("SELECT right_path FROM synclets WHERE id = ?", s.Id).Single().Text("right_path"));
         Assert.Throws<SyncException>(() => store.Save(s with { Options = new SyncOptions { Direction = SyncDirection.Both, DeleteOrphans = true } }));
     }
 

@@ -98,7 +98,7 @@ public class EndToEndTests : IClassFixture<SshdFixture>
     {
         var script = Path.Combine(_f.Dir, "askpass.sh");
         File.WriteAllText(script, $"#!/bin/sh\nexec dotnet '{Helpers.HelperPath}' \"$@\"\n");
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return script;
     }
 

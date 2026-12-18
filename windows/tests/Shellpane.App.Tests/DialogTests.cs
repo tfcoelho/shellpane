@@ -93,8 +93,8 @@ public class DialogTests
         Ui.Shot(shown!, "conflict");
         var labels = shown!.GetVisualDescendants().OfType<Button>().Where(b => b is not CheckBox).Select(b => b.Content as string).ToList();
         Assert.Equal(["Stop", "Skip", "Keep Both", "Replace if Newer", "Replace"], labels.Where(l => l != null));
-        shown.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true;
-        Click(ButtonNamed(shown, "Keep Both"));
+        shown!.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true;
+        Click(ButtonNamed(shown!, "Keep Both"));
         var decision = await ask;
         Assert.Equal(new ConflictDecision(ConflictChoice.KeepBoth, true), decision);
         owner.Close();
