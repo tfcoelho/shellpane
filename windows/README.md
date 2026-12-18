@@ -26,24 +26,33 @@ versions (Settings › System › Optional features › OpenSSH Client). Shellpa
 - **Your ssh, not a copy of it.** `Include`, `Match`, `ProxyJump`, `IdentityFile`, the agent and passphrase keys
   behave as in a terminal. Passwords, passphrases and "trust this server?" questions come up as Shellpane dialogs
   (through a small helper, `shellpane-askpass.exe`, that ssh runs).
-- **An organised sidebar.** This PC (home, desktop, documents, drives), favourite folders on this PC or a server,
-  saved servers with their own colour and icon in groups, the hosts in your SSH config, and saved syncs.
+- **Looks and works like File Explorer.** Windows' own icons for every file type, program, special folder and drive;
+  Explorer's command bar, breadcrumb address bar and Search box; Name, Date modified, Type and Size columns;
+  rename and New folder in place; Cut, Copy and Paste that work with Explorer too; Properties and Open with from
+  Windows itself; deletes go to the Recycle Bin. Light and dark mode follow Windows.
+- **Explorer's keys**: F2 rename, F5 refresh, Delete, Ctrl+Shift+N new folder, Ctrl+X/C/V, Alt+Enter properties,
+  Backspace back, Alt+Up up, F3 or Ctrl+F search, F4 or Alt+D the address bar, F6 the other pane. Prefer a
+  two-pane commander? Options › Keyboard switches to F5 copy, F6 move, F7 new folder, F8 delete and Space marks.
+  F1 lists them all.
+- **A navigation pane like Explorer's**: Home, Quick access (Desktop, Downloads, Documents, Pictures, Music,
+  Videos), your Favorites (on this PC or a server), This PC and its drives, Network, then your saved servers in
+  groups with their own colour and icon, the hosts in your SSH config, and saved syncs.
 - **Up to six panes**, each with tabs. Split with Ctrl+\ (right) or Ctrl+Shift+\ (below), or pick a layout in
   View › Layout; drag the dividers to resize.
-- **Keyboard first.** Space or Insert marks files, F5 copies to the other pane, F6 moves, F4 edits on the server,
-  F2 renames, F7 makes a folder, F8 or Delete deletes, `/` filters, Ctrl+L types a path. F1 lists them all.
-- **Find (Ctrl+F)** by name or pattern (`*.log`) in a folder and everything below it, on this PC or a server. The
-  results stay in the pane, so you can open, copy, move, rename or delete them there; Esc goes back.
-- **Tabs with favourites.** Right-click a tab (or click ★ on the tab bar) to add its folder to Favorite Folders, or
-  to open any favourite folder in that tab; plus new, duplicate and close other tabs.
-- **Network shares.** Mapped drives and `\\server\share` connections in the sidebar with their status, including
-  remembered ones that aren't connected right now (click to reconnect). Map Network Drive (with a drive letter or
+- **Search** (the box at the top right, or Ctrl+F) by name or pattern (`*.log`) in a folder and everything below it,
+  on this PC or a server. The results stay in the pane, so you can open, copy, move, rename or delete them there;
+  Esc goes back.
+- **Tabs with favourites.** Right-click a tab (or click ☆ on the tab bar) to add its folder to Favorites, or to open
+  any favourite folder in that tab; plus new, duplicate and close other tabs.
+- **Network shares.** Mapped drives and `\\server\share` connections under Network with their status, including
+  remembered ones that aren't connected right now (click to reconnect). Map network drive (with a drive letter or
   none, reconnect at sign-in, another username if the server needs one) and Disconnect from the same place.
   SSHFS-Win drives show up here too.
-- **Drag and drop** between panes (Shift to move), or from Explorer into any pane to upload.
+- **Drag and drop** between panes (as in Explorer: on the same drive it moves, elsewhere it copies; Shift moves,
+  Ctrl copies), from Explorer into any pane to upload, and from a pane out to Explorer.
 - **Transfers** you can pause and stop, with a question when a file is already there (replace, skip, keep both,
-  replace if newer, for one or for all), folder dates kept, bandwidth limits in Settings.
-- **Edit server files in your own editor**: F4 downloads the file, opens it, and uploads it each time you save,
+  replace if newer, for one or for all), folder dates kept, bandwidth limits in Options.
+- **Edit server files in your own editor**: open one (or right-click › Edit) to download it, open it, and uploads it each time you save,
   unless someone changed it on the server meanwhile.
 - **Folder sync** with a preview: compare, untick what you don't want, run; save it for next time.
 - **Errors you can act on**: ssh's own words behind Details, and a button that copies the same login as `ssh -v`.
