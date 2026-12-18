@@ -52,8 +52,8 @@ versions (Settings › System › Optional features › OpenSSH Client). Shellpa
   Ctrl copies), from Explorer into any pane to upload, and from a pane out to Explorer.
 - **Transfers** you can pause and stop, with a question when a file is already there (replace, skip, keep both,
   replace if newer, for one or for all), folder dates kept, bandwidth limits in Options.
-- **Edit server files in your own editor**: open one (or right-click › Edit) to download it, open it, and uploads it each time you save,
-  unless someone changed it on the server meanwhile.
+- **Edit server files in your own editor**: open one (or right-click › Edit) and Shellpane downloads it, opens it,
+  and uploads it each time you save, unless someone changed it on the server meanwhile.
 - **Folder sync** with a preview: compare, untick what you don't want, run; save it for next time.
 - **Errors you can act on**: ssh's own words behind Details, and a button that copies the same login as `ssh -v`.
 - **Safe by default.** A changed host key is a hard stop. Passwords live in Windows Credential Manager, local
