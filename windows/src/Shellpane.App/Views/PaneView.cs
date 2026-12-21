@@ -836,7 +836,7 @@ public sealed class PaneView : UserControl
         {
             var found = $"{count} found for “{s.Query}”";
             _status.Text = s.Running
-                ? $"Searching… {found}" + (s.Progress.Length > 0 ? $" · in {s.Progress}" : "")
+                ? $"Searching… {found}" + (s.Progress.Length > 0 ? $" · in {(Location.IsRemote ? s.Progress : s.Progress.Replace('/', Path.DirectorySeparatorChar))}" : "")
                 : found + (s.Summary is { } sum ? $" in {sum.FoldersSearched} folder{(sum.FoldersSearched == 1 ? "" : "s")}" +
                     (sum.Truncated ? " (stopped at the first 5,000)" : "") +
                     (sum.Unreadable.Count > 0 ? $" · {sum.Unreadable.Count} couldn't be read" : "") : "") + " · Esc to go back";
