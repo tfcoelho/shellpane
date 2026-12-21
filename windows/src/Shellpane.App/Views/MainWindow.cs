@@ -230,6 +230,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        if (KeyTrace.Enabled) KeyTrace.Log($"key {e.Key} ({e.KeyModifiers}) from {e.Source?.GetType().Name}, focus on {FocusManager?.GetFocusedElement()?.GetType().Name ?? "nothing"}");
         Action? action = (e.Key, ctrl, shift, alt) switch
         {
             (Key.K, true, false, false) => () => _ = ConnectDialogAsync(),

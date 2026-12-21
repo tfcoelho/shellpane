@@ -541,8 +541,9 @@ public sealed class PaneView : UserControl
             _ = Dialogs.Dialogs.InformAsync("Open a drive or folder first", "Search looks in the folder this pane shows and every folder inside it.");
             return;
         }
-        _findBox.Focus();
+        var focused = _findBox.Focus();
         _findBox.SelectAll();
+        KeyTrace.Log($"find: in {CurrentPath}, search box focused: {focused}, visible: {_findBox.IsEffectivelyVisible}");
     }
 
     void SetFindText(string text)
@@ -558,6 +559,7 @@ public sealed class PaneView : UserControl
         if (string.IsNullOrWhiteSpace(query)) { ExitSearch(); return; }
         if (IsThisPCRoot) { StartFind(); return; }
         var s = _search = new SearchState(query.Trim());
+        KeyTrace.Log($"find: searching for “{s.Query}”");
         if ((_findBox.Text ?? "").Trim() != s.Query) SetFindText(query);
         _all = [];
         _rows.Clear();
@@ -582,6 +584,7 @@ public sealed class PaneView : UserControl
         catch (OperationCanceledException) { }
         catch (Exception e) { s.Problem = e.Message; }
         s.Running = false;
+        KeyTrace.Log($"find: “{s.Query}” in {root}: {s.Summary?.Found} found, {s.Summary?.FoldersSearched} folders, problem: {s.Problem ?? "none"}");
         Dispatcher.UIThread.Post(() =>
         {
             if (_search != s) return;

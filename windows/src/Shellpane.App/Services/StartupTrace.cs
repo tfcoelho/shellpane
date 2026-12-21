@@ -78,3 +78,20 @@ public static class StartupTrace
         catch { }
     }
 }
+
+/// <summary>
+/// Off unless SHELLPANE_KEY_TRACE names a file: then each key the window sees, and what Find did with it, is appended
+/// there (for checking keyboard shortcuts with real key presses on a build machine).
+/// </summary>
+public static class KeyTrace
+{
+    static readonly string? File = Environment.GetEnvironmentVariable("SHELLPANE_KEY_TRACE");
+
+    public static bool Enabled => File != null;
+
+    public static void Log(string what)
+    {
+        if (File == null) return;
+        try { System.IO.File.AppendAllText(File, $"{DateTime.Now:HH:mm:ss.fff}  {what}{Environment.NewLine}"); } catch { }
+    }
+}
