@@ -188,6 +188,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
                 Item("Close pane", () => ClosePane(_active)),
             },
         }));
+        bar.Children.Add(Labeled(Icons.StarFilled, "Favorites", "Your favorite folders, and adding this one (Ctrl+D)", () => _active.FavoritesMenu()));
         bar.Children.Add(Divider());
         bar.Children.Add(Labeled(Icons.Connect, "Connect", "Connect to a server (Ctrl+K)", click: () => _ = ConnectDialogAsync()));
         bar.Children.Add(Labeled(Icons.Sync, "Sync", "Compare and sync two folders (Ctrl+Alt+Y)", click: () => ShowSync(_active)));
@@ -201,7 +202,6 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
                 {
                     Item("Open in Terminal", () => _active.OpenTerminal(), "Ctrl+Alt+T", Icons.Terminal),
                     Item("Copy as path", () => _ = _active.CopyPathAsync(), "Ctrl+Shift+C"),
-                    Item("Add to Favorites", () => _ = _active.ToggleBookmarkAsync(), "Ctrl+D", Icons.Star),
                     Item("Properties", () => _active.ShowProperties(), "Alt+Enter", Icons.Properties),
                     new Separator(),
                     Item("Map network drive…", () => _ = MapShareAsync(), null, Icons.Share),
@@ -441,6 +441,8 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         var pane = await Target(newTab, new Location.Remote(session), path ?? session.Home);
         pane.FocusList();
     }
+
+    public Task AddActiveFolderToFavoritesAsync() => _active.AddCurrentFolderToFavoritesAsync();
 
     public async Task OpenBookmarkAsync(Bookmark bookmark, bool newTab = false)
     {

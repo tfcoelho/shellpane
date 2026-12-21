@@ -76,6 +76,42 @@ public class NewFeatureTests
     }
 
     [AvaloniaFact]
+    public async Task FavoritesAreEasyToFind()
+    {
+        var root = Project();
+        var app = AppServices.CreateInMemory();
+        var w = new MainWindow(app) { Width = 1200, Height = 700 };
+        w.Show();
+        var pane = w.ActivePane;
+        await pane.NavigateAsync(Location.ThisPC, Path.Combine(root, "docs"));
+        await Ui.Settle();
+
+        // With none yet, the sidebar still has a Favorites section that says how to add one.
+        IEnumerable<TextBlock> Texts() => w.GetVisualDescendants().OfType<TextBlock>();
+        Assert.Contains(Texts(), t => t.Text == "Favorites");
+        Assert.Contains(Texts(), t => t.Text?.Contains("Ctrl+D") == true);
+
+        // The star in the address bar adds this folder; the sidebar and the command bar's Favorites menu list it.
+        Button Star() => pane.GetVisualDescendants().OfType<Button>().Single(b => (ToolTip.GetTip(b) as string)?.Contains("Favorites (Ctrl+D)") == true);
+        Assert.StartsWith("Add", ToolTip.GetTip(Star()) as string);
+        Click(Star());
+        await Ui.Until(() => app.Bookmarks.All().Count == 1, what: "the favorite from the star");
+        await Ui.Until(() => (ToolTip.GetTip(Star()) as string)!.StartsWith("Remove"), what: "the star filled in");
+        await Ui.Until(() => w.GetVisualDescendants().OfType<Button>().Any(b => ToolTip.GetTip(b) as string == Path.Combine(root, "docs")), what: "docs in the sidebar");
+        var menu = pane.FavoritesMenu().ItemsSource!.Cast<object?>().ToList();
+        Assert.Contains(menu, i => i is MenuItem { Header: "docs" });
+        Ui.Shot(w, "favorites");
+
+        // The command bar has a Favorites button.
+        Assert.Contains(w.GetVisualDescendants().OfType<Button>(), b => b.Content is StackPanel sp && sp.Children.OfType<TextBlock>().Any(t => t.Text == "Favorites"));
+
+        // Clicking the star again takes it out.
+        Click(Star());
+        await Ui.Until(() => app.Bookmarks.All().Count == 0, what: "the favorite removed");
+        await Ui.Finish(w);
+    }
+
+    [AvaloniaFact]
     public async Task CtrlFFindsInSubfoldersAndEscGoesBack()
     {
         var root = Project();

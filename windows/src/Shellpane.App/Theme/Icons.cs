@@ -12,7 +12,9 @@ public static class Icons
     public const string Folder = "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z";
     public const string File = "M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z";
     public const string Server = "M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z";
-    public const string Star = "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z";
+    public const string Star = "M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z";
+    /// <summary>A filled star: this folder is one of your Favorites.</summary>
+    public const string StarFilled = "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z";
     public const string Sync = "M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z";
     public const string Back = "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z";
     public const string Forward = "M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z";
@@ -55,7 +57,7 @@ public static class Icons
         ("terminal", "Terminal", Terminal),
         ("desktopcomputer", "Computer", Computer),
         ("folder", "Folder", Folder),
-        ("star", "Star", Star),
+        ("star", "Star", StarFilled),
         ("key", "Key", Key),
     ];
 
@@ -69,7 +71,7 @@ public static class Icons
     static readonly Dictionary<string, string> Glyphs = new()
     {
         [Back] = "\uE72B", [Forward] = "\uE72A", [Up] = "\uE74A", [Refresh] = "\uE72C", [Plus] = "\uE710", [Close] = "\uE711",
-        [Search] = "\uE721", [Filter] = "\uE71C", [Star] = "\uE734", [Home] = "\uE80F", [Folder] = "\uE8B7", [Sync] = "\uE895",
+        [Search] = "\uE721", [Filter] = "\uE71C", [Star] = "\uE734", [StarFilled] = "\uE735", [Home] = "\uE80F", [Folder] = "\uE8B7", [Sync] = "\uE895",
         [Terminal] = "\uE756", [Info] = "\uE946", [Pause] = "\uE769", [Play] = "\uE768", [Split] = "\uE89F",
         [Transfer] = "\uE8AB", [Share] = "\uE8CE", [Drive] = "\uEDA2", [Desktop] = "\uE7F4", [Download] = "\uE896",
         [Document] = "\uE8A5", [Key] = "\uE8D7", [Globe] = "\uE774", [Cloud] = "\uE753", [Warning] = "\uE7BA", [Link] = "\uE71B",

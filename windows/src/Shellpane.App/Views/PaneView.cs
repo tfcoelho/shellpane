@@ -105,6 +105,7 @@ public sealed class PaneView : UserControl
     readonly TextBlock _overlayText = new() { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 360 };
     readonly Button _overlayButton = new() { HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false };
     readonly Button _backButton, _forwardButton, _upButton;
+    readonly Button _starButton;
     readonly Border _frame = new() { BorderThickness = new Thickness(1) };
     DataGridColumn? _kindColumn, _permissionsColumn, _folderColumn;
     /// <summary>File Explorer's search box: this folder and every folder below it.</summary>
@@ -193,14 +194,6 @@ public sealed class PaneView : UserControl
         var closeButton = Icons.Button(Icons.Close, "Close pane", () => _host.ClosePane(this), 12);
         var tabsRow = new DockPanel { LastChildFill = true, Margin = new Thickness(4, 2, 2, 0) };
         var right = new StackPanel { Orientation = Orientation.Horizontal };
-        var star = Icons.Button(Icons.Star, "Favorites", () => { }, 13);
-        star.Click += (_, _) =>
-        {
-            var menu = FavoritesMenu(_current);
-            menu.Placement = PlacementMode.BottomEdgeAlignedRight;
-            menu.Open(star);
-        };
-        right.Children.Add(star);
         right.Children.Add(splitButton);
         right.Children.Add(closeButton);
         DockPanel.SetDock(right, Dock.Right);
@@ -221,8 +214,13 @@ public sealed class PaneView : UserControl
         navRight.Children.Add(_findBox);
         DockPanel.SetDock(navRight, Dock.Right);
         _filterBox.Margin = new Thickness(6, 0, 0, 0);
+        // Like a browser's address bar: ☆ adds this folder to Favorites, ★ means it's there (click again to take it out).
+        _starButton = Icons.Button(Icons.Star, "Add this folder to Favorites (Ctrl+D)", () => _ = ToggleBookmarkAsync(), 15);
+        _starButton.Margin = new Thickness(2, 0, 0, 0);
+        DockPanel.SetDock(_starButton, Dock.Right);
         nav.Children.Add(navLeft);
         nav.Children.Add(navRight);
+        nav.Children.Add(_starButton);
         var address = new Grid();
         address.Children.Add(_crumbBar);
         address.Children.Add(_pathBox);
@@ -264,6 +262,10 @@ public sealed class PaneView : UserControl
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
+
+        // The star follows Favorites changed anywhere (the sidebar, a tab's menu, another pane).
+        AttachedToVisualTree += (_, _) => { App.SavedItemsChanged += UpdateStar; UpdateStar(); };
+        DetachedFromVisualTree += (_, _) => App.SavedItemsChanged -= UpdateStar;
 
         RenderTabs();
         _ = ReloadAsync();
@@ -788,6 +790,15 @@ public sealed class PaneView : UserControl
         _backButton.IsEnabled = Tab.Back.Count > 0;
         _forwardButton.IsEnabled = Tab.Forward.Count > 0;
         _upButton.IsEnabled = Location.Ops.Parent(CurrentPath) != CurrentPath;
+        UpdateStar();
+    }
+
+    /// <summary>Fills the address bar's star when this folder is one of your Favorites.</summary>
+    public void UpdateStar()
+    {
+        var isFavorite = FindBookmark(Tab) != null;
+        _starButton.Content = Icons.Make(isFavorite ? Icons.StarFilled : Icons.Star, 15, isFavorite ? "SpAccentText" : null);
+        ToolTip.SetTip(_starButton, isFavorite ? "Remove this folder from Favorites (Ctrl+D)" : "Add this folder to Favorites (Ctrl+D)");
     }
 
     void UpdateStatus()
@@ -1028,7 +1039,9 @@ public sealed class PaneView : UserControl
         return new ContextMenu { ItemsSource = items };
     }
 
-    /// <summary>The ★ button: favorite folders to open in the current tab, and adding this one.</summary>
+    /// <summary>The Favorites menu: adding or removing this folder, then every favorite folder to open in the current tab.</summary>
+    public ContextMenu FavoritesMenu() => FavoritesMenu(_current);
+
     ContextMenu FavoritesMenu(int index)
     {
         var tab = _tabs[index];
@@ -1545,6 +1558,9 @@ public sealed class PaneView : UserControl
     {
         try { return App.Bookmarks.Find(PlaceOf(tab.Location), tab.Path); } catch { return null; }
     }
+
+    /// <summary>Adds the folder you're in to Favorites (nothing happens if it's already there).</summary>
+    public Task AddCurrentFolderToFavoritesAsync() => FindBookmark(Tab) != null ? Task.CompletedTask : ToggleBookmarkAsync();
 
     /// <summary>Adds the tab's folder to Favorite Folders, or takes it out if it's there.</summary>
     public async Task ToggleBookmarkAsync(PaneTab? tab = null)

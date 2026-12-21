@@ -20,6 +20,7 @@ public interface ISidebarHost
     Task OpenFavoriteAsync(Favorite favorite, string? path = null, bool newTab = false);
     Task OpenAliasAsync(string alias, string? path = null, bool newTab = false);
     Task OpenBookmarkAsync(Bookmark bookmark, bool newTab = false);
+    Task AddActiveFolderToFavoritesAsync();
     void EditServer(Favorite? favorite, string? alias = null);
     void OpenSynclet(Synclet synclet);
     Task OpenShareAsync(NetworkShare share, bool newTab = false);
@@ -281,8 +282,21 @@ public sealed class Sidebar : UserControl
     {
         List<Bookmark> marks;
         try { marks = App.Bookmarks.All(); } catch { marks = []; }
-        if (marks.Count == 0) return;
-        Header("Favorites");
+        // Always shown, so there's somewhere obvious to find and add favorites.
+        var add = Icons.Button(Icons.Plus, "Add the folder you're in to Favorites (Ctrl+D)", () => CrashGuard.Run(_host.AddActiveFolderToFavoritesAsync, "sidebar: add favorite"), 11);
+        add.Padding = new Thickness(6, 2);
+        Header("Favorites", add);
+        if (marks.Count == 0)
+        {
+            var hint = new TextBlock
+            {
+                Text = "Click ☆ in the address bar (or press Ctrl+D) to pin the folder you're in here.",
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(10, 0, 8, 4),
+            };
+            hint.Res(TextBlock.ForegroundProperty, "SpTextMuted");
+            _stack.Children.Add(hint);
+            return;
+        }
         var favorites = SafeFavorites().ToDictionary(f => f.Id);
         foreach (var b in marks)
         {
