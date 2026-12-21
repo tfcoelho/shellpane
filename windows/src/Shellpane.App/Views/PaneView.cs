@@ -1009,6 +1009,7 @@ public sealed class PaneView : UserControl
             b.Click += (_, _) => GoToTab(index);
             b.ContextRequested += (_, e) =>
             {
+                KeyTrace.Log($"tab menu: tab {index + 1} ({t.Title})");
                 _host.PaneActivated(this);
                 var menu = TabMenu(index);
                 menu.Placement = PlacementMode.BottomEdgeAlignedLeft;

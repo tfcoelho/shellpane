@@ -82,6 +82,24 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         // Drives mapped or dropped elsewhere (Explorer, net use, a VPN going away) show up when you come back.
         Activated += (_, _) => _sidebar.RefreshShares();
         AddHandler(KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, OnMouseBackForward, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    /// <summary>
+    /// The mouse's back and forward buttons (the side buttons on most mice), as in Explorer: they go back or forward in
+    /// the pane under the pointer, or the active pane when the pointer is elsewhere (the sidebar, the command bar).
+    /// </summary>
+    void OnMouseBackForward(object? sender, PointerPressedEventArgs e)
+    {
+        var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (kind is not (PointerUpdateKind.XButton1Pressed or PointerUpdateKind.XButton2Pressed)) return;
+        var pane = e.Source is Visual v
+            ? Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<PaneView>(v, includeSelf: true) ?? _active
+            : _active;
+        if (KeyTrace.Enabled) KeyTrace.Log($"mouse {kind} over {e.Source?.GetType().Name}");
+        PaneActivated(pane);
+        _ = kind == PointerUpdateKind.XButton1Pressed ? pane.GoBackAsync() : pane.GoForwardAsync();
+        e.Handled = true;
     }
 
     public AppServices App { get; }
@@ -234,6 +252,11 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         Action? action = (e.Key, ctrl, shift, alt) switch
         {
             (Key.K, true, false, false) => () => _ = ConnectDialogAsync(),
+            // Back and forward from anywhere in the window, as in Explorer (and the keys some mice and keyboards send).
+            (Key.Left, false, false, true) => () => _ = _active.GoBackAsync(),
+            (Key.Right, false, false, true) => () => _ = _active.GoForwardAsync(),
+            (Key.BrowserBack, _, _, _) => () => _ = _active.GoBackAsync(),
+            (Key.BrowserForward, _, _, _) => () => _ = _active.GoForwardAsync(),
             (Key.F, true, false, false) => () => _active.StartFind(),
             (Key.T, true, false, false) => () => _active.NewTab(),
             (Key.W, true, false, false) => CloseTabOrPane,

@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -108,6 +109,73 @@ public class NewFeatureTests
         // Clicking the star again takes it out.
         Click(Star());
         await Ui.Until(() => app.Bookmarks.All().Count == 0, what: "the favorite removed");
+        await Ui.Finish(w);
+    }
+
+    [AvaloniaFact]
+    public async Task ARealRightClickOnATabOpensItsMenu()
+    {
+        var root = Project();
+        var app = AppServices.CreateInMemory();
+        var w = new MainWindow(app) { Width = 1200, Height = 700 };
+        w.Show();
+        // Right-click a tab in the pane that isn't active, with the right mouse button as a person would.
+        var pane = w.Area.Ordered.Last();
+        await pane.NavigateAsync(Location.ThisPC, Path.Combine(root, "docs"));
+        await Ui.Settle();
+        Assert.NotSame(pane, w.ActivePane);
+        var tab = pane.GetVisualDescendants().OfType<Button>().First(b => b.Content is StackPanel sp && sp.Children.OfType<TextBlock>().Any(t => t.Text == "docs"));
+        var at = tab.TranslatePoint(new Point(tab.Bounds.Width / 2, tab.Bounds.Height / 2), w)!.Value;
+        w.MouseMove(at);
+        w.MouseDown(at, MouseButton.Right);
+        w.MouseUp(at, MouseButton.Right);
+        await Ui.Settle(300);
+        var open = w.GetVisualDescendants().Concat(TopLevel.GetTopLevel(w)!.GetVisualDescendants()).OfType<MenuItem>().ToList();
+        var popups = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(w).OfType<Avalonia.Controls.Primitives.Popup>().Where(p => p.IsOpen).ToList();
+        Assert.True(popups.Count > 0 || open.Any(m => m.Header as string == "Add to Favorites"), "no menu after a right-click on the tab");
+        await Ui.Finish(w);
+    }
+
+    [AvaloniaFact]
+    public async Task MouseSideButtonsGoBackAndForward()
+    {
+        var root = Project();
+        var app = AppServices.CreateInMemory();
+        var w = new MainWindow(app) { Width = 1200, Height = 700 };
+        w.Show();
+        var pane = w.ActivePane;
+        await pane.NavigateAsync(Location.ThisPC, root);
+        await pane.NavigateAsync(Location.ThisPC, Path.Combine(root, "docs"));
+        await Ui.Settle();
+        var inList = pane.Grid.TranslatePoint(new Avalonia.Point(150, 200), w)!.Value;
+
+        // The back button on the side of the mouse, then forward.
+        w.MouseDown(inList, MouseButton.XButton1);
+        w.MouseUp(inList, MouseButton.XButton1);
+        await Ui.Until(() => pane.CurrentPath == root, what: "back with the mouse");
+        w.MouseDown(inList, MouseButton.XButton2);
+        w.MouseUp(inList, MouseButton.XButton2);
+        await Ui.Until(() => pane.CurrentPath == Path.Combine(root, "docs"), what: "forward with the mouse");
+
+        // Over the other pane, they go back in that pane.
+        var other = w.Area.Ordered.Last();
+        await other.NavigateAsync(Location.ThisPC, Path.Combine(root, "src"));
+        await Ui.Settle();
+        var inOther = other.Grid.TranslatePoint(new Avalonia.Point(150, 200), w)!.Value;
+        w.MouseDown(inOther, MouseButton.XButton1);
+        w.MouseUp(inOther, MouseButton.XButton1);
+        await Ui.Until(() => !other.CurrentPath.EndsWith("src"), what: "back in the other pane");
+        Assert.Equal(Path.Combine(root, "docs"), pane.CurrentPath);
+
+        // Alt+Left works with the cursor in the search box too, and so does the Browser Back key some mice send.
+        w.PaneActivated(pane);
+        pane.StartFind();
+        w.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Alt);
+        await Ui.Until(() => pane.CurrentPath == root, what: "Alt+Left from the search box");
+        await pane.NavigateAsync(Location.ThisPC, Path.Combine(root, "src"));
+        pane.FocusList();
+        w.KeyPress(Key.BrowserBack, RawInputModifiers.None, PhysicalKey.None, null);
+        await Ui.Until(() => pane.CurrentPath == root, what: "the Browser Back key");
         await Ui.Finish(w);
     }
 

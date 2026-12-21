@@ -92,7 +92,7 @@ jobs:
           name: windows-screenshots
           path: ${{ runner.temp }}\screenshots
           if-no-files-found: ignore
-      - name: Real keyboard check (Ctrl+F pressed in the real Shellpane.exe)
+      - name: Real keyboard and mouse check (Ctrl+F, right-click on a tab, mouse back button in the real Shellpane.exe)
         if: always()
         continue-on-error: true
         shell: pwsh
@@ -120,6 +120,23 @@ jobs:
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$shots\windows-real-ctrl-f.png")
+          # A real right-click on the left pane's tab, then up a folder and the mouse's back button.
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Mouse { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra); }'
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+          Start-Sleep 1
+          [Mouse]::SetCursorPos(300, 56) | Out-Null
+          [Mouse]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero); [Mouse]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep 2
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$shots\windows-real-tab-right-click.png")
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+          Start-Sleep 1
+          [Mouse]::SetCursorPos(430, 400) | Out-Null
+          [Mouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Mouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+          [System.Windows.Forms.SendKeys]::SendWait("%{UP}")
+          Start-Sleep 1
+          [Mouse]::mouse_event(0x0080, 0, 0, 1, [UIntPtr]::Zero); [Mouse]::mouse_event(0x0100, 0, 0, 1, [UIntPtr]::Zero)
+          Start-Sleep 2
           $p.Kill()
           Write-Output "===== what the app saw"
           if (Test-Path $keys) { Get-Content $keys } else { Write-Output "(nothing: no keys reached the window)" }
