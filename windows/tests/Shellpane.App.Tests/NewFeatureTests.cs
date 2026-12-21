@@ -112,6 +112,41 @@ public class NewFeatureTests
     }
 
     [AvaloniaFact]
+    public async Task CtrlFOnThisPCSearchesEveryDrive()
+    {
+        // This PC (the list of drives) is Windows only. A folder outside the hidden AppData, so a normal search reaches it.
+        var outside = Environment.GetEnvironmentVariable("RUNNER_TEMP");
+        if (!OperatingSystem.IsWindows() || outside == null) return;
+        var name = $"zebra-{Guid.NewGuid():N}.txt";
+        var dir = Path.Combine(outside, "this-pc-search");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, name), "x");
+
+        var app = AppServices.CreateInMemory();
+        var w = new MainWindow(app) { Width = 1200, Height = 700 };
+        w.Show();
+        var pane = w.ActivePane;
+        await pane.NavigateAsync(Location.ThisPC, "");
+        Assert.True(pane.IsThisPCRoot);
+        var shown = 0;
+        void Count(DialogWindow _) => shown++;
+        Dialogs.Dialogs.Showing += Count;
+        pane.FocusList();
+        w.KeyPressQwerty(PhysicalKey.F, RawInputModifiers.Control);
+        await Ui.Settle();
+        Dialogs.Dialogs.Showing -= Count;
+        Assert.Equal(0, shown);  // no "open a drive first"
+        w.KeyTextInput(name);
+        w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await Ui.Until(() => pane.Rows.Any(r => r.Name == name), 180_000, what: "the file, found from This PC");
+        var row = pane.Rows.First(r => r.Name == name);
+        Assert.Equal(Path.GetDirectoryName(Path.Combine(dir, name)), row.Folder, ignoreCase: true);
+        Ui.Shot(w, "windows-this-pc-search");
+        pane.ExitSearch();
+        await Ui.Finish(w);
+    }
+
+    [AvaloniaFact]
     public async Task CtrlFFindsInSubfoldersAndEscGoesBack()
     {
         var root = Project();

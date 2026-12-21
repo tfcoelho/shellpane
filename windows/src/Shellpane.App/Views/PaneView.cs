@@ -536,11 +536,6 @@ public sealed class PaneView : UserControl
 
     public void StartFind()
     {
-        if (IsThisPCRoot)
-        {
-            _ = Dialogs.Dialogs.InformAsync("Open a drive or folder first", "Search looks in the folder this pane shows and every folder inside it.");
-            return;
-        }
         var focused = _findBox.Focus();
         _findBox.SelectAll();
         KeyTrace.Log($"find: in {CurrentPath}, search box focused: {focused}, visible: {_findBox.IsEffectivelyVisible}");
@@ -557,7 +552,6 @@ public sealed class PaneView : UserControl
     {
         _search?.Cancel.Cancel();
         if (string.IsNullOrWhiteSpace(query)) { ExitSearch(); return; }
-        if (IsThisPCRoot) { StartFind(); return; }
         var s = _search = new SearchState(query.Trim());
         KeyTrace.Log($"find: searching for “{s.Query}”");
         if ((_findBox.Text ?? "").Trim() != s.Query) SetFindText(query);
@@ -569,17 +563,30 @@ public sealed class PaneView : UserControl
         var ops = Location.Ops;
         var root = CurrentPath;
         var options = new SearchOptions { Query = s.Query, IncludeHidden = App.ShowHidden };
+        var everyDrive = IsThisPCRoot;
         try
         {
-            s.Summary = await Task.Run(() => FileSearch.RunAsync(ops, root, options,
-                hits => Dispatcher.UIThread.Post(() => AddHits(s, hits)),
-                folder =>
+            s.Summary = await Task.Run(async () =>
+            {
+                // On This PC, as in Explorer: every drive in this PC, side by side (network drives are left out: too slow).
+                var roots = everyDrive ? SearchableDrives() : [(root, "")];
+                var summaries = await Task.WhenAll(roots.Select(r => Task.Run(() =>
                 {
-                    s.Progress = folder;
-                    if ((DateTime.UtcNow - s.LastProgress).TotalMilliseconds < 150) return;
-                    s.LastProgress = DateTime.UtcNow;
-                    Dispatcher.UIThread.Post(() => { if (_search == s) UpdateStatus(); });
-                }, s.Cancel.Token));
+                    var (start, label) = r;
+                    string Under(string relative) => label.Length == 0 ? relative : relative.Length == 0 ? label : label + "/" + relative;
+                    return FileSearch.RunAsync(ops, start, options,
+                        hits => Dispatcher.UIThread.Post(() => AddHits(s, label.Length == 0 ? hits : hits.Select(h => h with { RelativeFolder = Under(h.RelativeFolder) }).ToList())),
+                        folder =>
+                        {
+                            s.Progress = Under(folder);
+                            if ((DateTime.UtcNow - s.LastProgress).TotalMilliseconds < 150) return;
+                            s.LastProgress = DateTime.UtcNow;
+                            Dispatcher.UIThread.Post(() => { if (_search == s) UpdateStatus(); });
+                        }, s.Cancel.Token);
+                })));
+                return new SearchSummary(summaries.Sum(x => x.Found), summaries.Sum(x => x.FoldersSearched), summaries.Any(x => x.Truncated),
+                                         summaries.SelectMany(x => x.Unreadable).ToList());
+            });
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { s.Problem = e.Message; }
@@ -605,6 +612,22 @@ public sealed class PaneView : UserControl
         }
         if (_grid.SelectedItem == null && _rows.Count > 0 && !_findBox.IsFocused) SelectIndex(0);
         UpdateStatus();
+    }
+
+    /// <summary>This PC's own drives that are ready, for searching all of them ("C:\\", "C:").</summary>
+    static List<(string Root, string Label)> SearchableDrives()
+    {
+        var drives = new List<(string, string)>();
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (d.DriveType is DriveType.Fixed or DriveType.Removable && d.IsReady)
+                    drives.Add((d.RootDirectory.FullName, d.Name.TrimEnd('\\', '/')));
+            }
+            catch { }  // a drive that went away while we looked
+        }
+        return drives;
     }
 
     /// <summary>Back to the folder's own listing.</summary>

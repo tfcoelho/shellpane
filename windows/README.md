@@ -40,10 +40,11 @@ versions (Settings › System › Optional features › OpenSSH Client). Shellpa
 - **Up to six panes**, each with tabs. Split with Ctrl+\ (right) or Ctrl+Shift+\ (below), or pick a layout in
   View › Layout; drag the dividers to resize.
 - **Search** (the box at the top right, or Ctrl+F) by name or pattern (`*.log`) in a folder and everything below it,
-  on this PC or a server. The results stay in the pane, so you can open, copy, move, rename or delete them there;
-  Esc goes back.
-- **Tabs with favourites.** Right-click a tab (or click ☆ on the tab bar) to add its folder to Favorites, or to open
-  any favourite folder in that tab; plus new, duplicate and close other tabs.
+  on this PC or a server; on This PC it searches every drive in the PC. The results stay in the pane, so you can open,
+  copy, move, rename or delete them there; Esc goes back.
+- **Favorites.** Click ☆ at the end of the address bar (or press Ctrl+D) to add the folder you're in; it shows in the
+  sidebar under Favorites and in the Favorites button at the top. Right-click a tab for the same, and to open any
+  favorite folder in that tab; plus new, duplicate and close other tabs.
 - **Network shares.** Mapped drives and `\\server\share` connections under Network with their status, including
   remembered ones that aren't connected right now (click to reconnect). Map network drive (with a drive letter or
   none, reconnect at sign-in, another username if the server needs one) and Disconnect from the same place.
