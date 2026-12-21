@@ -649,16 +649,16 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         Ctrl+\  pane on the right · Ctrl+Shift+\  pane below · Alt+1…6  go to pane
         Ctrl+H  hidden files · Ctrl+D  favorite folder · Ctrl+R  reload
         Ctrl+F  find in this folder and below (Esc goes back)
-        Right-click a tab, or ★ on the tab bar, for favorite folders
+        ☆ in the address bar adds this folder to Favorites; right-click a tab for favorite folders
         Ctrl+Alt+Y  sync folders · Ctrl+Alt+T  terminal here · Ctrl+Alt+A  activity
         Drag files between panes to copy (hold Shift to move), or in from Explorer.
         """);
 
     static Task AboutAsync() => Dialogs.Dialogs.InformAsync("Shellpane for Windows",
-        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}" +
+        $"Version {BuildInfo.Describe}" +
         (StartupTrace.TimeToReady is TimeSpan ready ? $" · opened in {ready.TotalSeconds:0.0} s" : "") + ". A file manager for people who live in SSH. " +
         $"It runs Windows' own OpenSSH ({SshCommand.Executable}), so your ~/.ssh/config, keys and agent work as they do in a terminal. " +
         "Free and open source (MIT). No analytics: the only connections it makes are the SSH connections you open.",
         $"How this launch went (also in {StartupTrace.LogPath}):\n{StartupTrace.Text}\n\nCrash log: {CrashGuard.LogPath}",
-        "Copy Details", $"Shellpane {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} on {Environment.OSVersion}\n{StartupTrace.Text}");
+        "Copy Details", $"Shellpane {BuildInfo.Describe} on {Environment.OSVersion}\n{StartupTrace.Text}");
 }

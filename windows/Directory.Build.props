@@ -8,5 +8,10 @@
     <Version>0.1.0</Version>
     <Company>Shellpane</Company>
     <Product>Shellpane</Product>
+    <!-- The commit a build machine built, so About can tell one download from another. -->
+    <SourceRevisionId Condition="'$(GITHUB_SHA)' != ''">$(GITHUB_SHA)</SourceRevisionId>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::UtcNow.ToString('d MMM yyyy, HH:mm')) UTC" />
+  </ItemGroup>
 </Project>
