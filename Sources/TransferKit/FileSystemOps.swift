@@ -10,6 +10,8 @@ public protocol FileSystemOps: Sendable {
     /// nil when nothing is there. Does not follow symlinks.
     func lstat(_ path: String) async throws -> FileAttributes?
     func mkdir(_ path: String) async throws
+    /// A new empty file. Fails if anything is already at `path`.
+    func createFile(_ path: String) async throws
     func removeFile(_ path: String) async throws
     func removeDirectory(_ path: String) async throws
     func rename(_ from: String, to: String) async throws
@@ -54,6 +56,12 @@ public struct LocalOps: FileSystemOps {
 
     public func mkdir(_ path: String) async throws {
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+    }
+
+    public func createFile(_ path: String) async throws {
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        close(fd)
     }
 
     public func removeFile(_ path: String) async throws { try FileManager.default.removeItem(atPath: path) }
@@ -103,6 +111,12 @@ public struct RemoteOps: FileSystemOps {
     }
 
     public func mkdir(_ path: String) async throws { try await client.mkdir(path) }
+
+    public func createFile(_ path: String) async throws {
+        let handle = try await client.open(path, flags: [.write, .create, .exclusive])
+        try await client.close(handle)
+    }
+
     public func removeFile(_ path: String) async throws { try await client.remove(path) }
     public func removeDirectory(_ path: String) async throws { try await client.rmdir(path) }
 
@@ -140,6 +154,20 @@ public enum FileNames {
             if try await !isTaken(candidate) { return candidate }
             n += 1
         }
+    }
+
+    /// Duplicate's name, as Finder picks it: "report.pdf" → "report copy.pdf", then "report copy 2.pdf"…
+    /// A folder keeps its whole name as the stem ("site.v2 copy").
+    public static func duplicateName(_ name: String, isDirectory: Bool,
+                                     isTaken: @Sendable (String) async throws -> Bool) async rethrows -> String {
+        let ns = name as NSString
+        let ext = isDirectory || (name.hasPrefix(".") && !name.dropFirst().contains(".")) ? "" : ns.pathExtension
+        let stem = ext.isEmpty ? name : ns.deletingPathExtension
+        func named(_ suffix: String) -> String { ext.isEmpty ? "\(stem) \(suffix)" : "\(stem) \(suffix).\(ext)" }
+        if try await !isTaken(named("copy")) { return named("copy") }
+        var n = 2
+        while try await isTaken(named("copy \(n)")) { n += 1 }
+        return named("copy \(n)")
     }
 
     /// Names a person can type that a filesystem won't take.

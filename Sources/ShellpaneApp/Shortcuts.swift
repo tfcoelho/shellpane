@@ -21,6 +21,8 @@ enum Shortcuts {
                 (commander ? "F3" : "Space  or F3", "Quick Look"),
                 ("F4", "Edit a file on a server"),
                 ("⇧⌘N  or F7", "New folder"),
+                ("⌥⌘N", "New empty file"),
+                ("⌘D", "Duplicate"),
                 ("⌘⌫  or F8", "Delete (to the Trash on this Mac)"),
                 ("⌘C  ⌘X  ⌘V", "Copy, cut, paste"),
                 ("⌥⌘V", "Move what you copied here"),

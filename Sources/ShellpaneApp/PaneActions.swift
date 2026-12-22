@@ -189,6 +189,73 @@ extension PaneViewController {
         reload()
     }
 
+    /// ⌥⌘N: a new empty file here, named in a sheet. Handy on a server for a quick .env or index.html.
+    @objc func newFile(_ sender: Any? = nil) {
+        guard acceptsNewItems() else { return }
+        Task { @MainActor in
+            let ops = location.ops
+            let folder = location.path
+            let suggestion = (try? await FileNames.uniqueName("untitled.txt") { try await ops.lstat(RemotePath.join(folder, $0)) != nil }) ?? "untitled.txt"
+            guard let name = await askName(title: "New File", message: "Name the new empty file in “\(location.displayName)”.",
+                                           initial: suggestion, button: "Create") else { return }
+            do {
+                try await performNewFile(name)
+            } catch {
+                showProblem("Couldn't create “\(name)”", error)
+            }
+        }
+    }
+
+    /// What New File does after the dialog. Never replaces anything already there.
+    func performNewFile(_ name: String) async throws {
+        if let problem = FileNames.validationError(for: name) {
+            throw CocoaError(.fileWriteInvalidFileName, userInfo: [NSLocalizedDescriptionKey: problem])
+        }
+        let live = try await location.live()
+        let path = RemotePath.join(location.path, name)
+        if try await live.ops.lstat(path) != nil {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey: "“\(name)” already exists here. Pick another name."])
+        }
+        try await live.ops.createFile(path)
+        ConnectionManager.shared.log.record(.upload, path: path, message: "New empty file", favoriteID: live.session?.key)
+        pendingSelection = name
+        reload()
+    }
+
+    /// ⌘D: a copy of each selected item next to it, named as Finder names copies ("notes copy.txt").
+    @objc func duplicateSelected(_ sender: Any? = nil) {
+        let targets = selectedEntries
+        guard !targets.isEmpty, !showsStart else { NSSound.beep(); return }
+        Task { @MainActor in
+            if isRemote { showBusy(targets.count == 1 ? "Duplicating “\(targets[0].name)”…" : "Duplicating \(targets.count) items…") }
+            var failures: [String] = []
+            var last: String?
+            do {
+                let live = try await location.live()
+                let ops = live.ops
+                for t in targets {
+                    let folder = RemotePath.parent(t.path)
+                    do {
+                        let name = try await FileNames.duplicateName(t.name, isDirectory: t.isDirectory) {
+                            try await ops.lstat(RemotePath.join(folder, $0)) != nil
+                        }
+                        try await duplicateItem(t, on: ops, to: RemotePath.join(folder, name))
+                        ConnectionManager.shared.log.record(.copy, path: t.path, message: "Duplicated as \(name)", favoriteID: live.session?.key)
+                        last = name
+                    } catch {
+                        failures.append("\(t.name): \(error.localizedDescription)")
+                    }
+                }
+            } catch {
+                failures.append(error.localizedDescription)
+            }
+            if isRemote { showBusy(nil) }
+            if !failures.isEmpty { showProblem("Couldn't duplicate everything", nil, details: failures.joined(separator: "\n")) }
+            if let last { pendingSelection = last }
+            reload()
+        }
+    }
+
     /// What Delete does on a server after the person confirms. Returns what couldn't be deleted.
     func performRemoteDelete(_ targets: [FileEntry]) async -> [String] {
         var failures: [String] = []
@@ -352,7 +419,11 @@ extension PaneViewController: NSMenuDelegate {
             menu.addItem(.separator())
             add("Rename…", #selector(menuRename), "\r", enabled: selected.count == 1)
         }
+        if !selected.isEmpty {
+            add("Duplicate", #selector(duplicateSelected(_:)), "d", .command)
+        }
         add("New Folder…", #selector(newFolder(_:)), "n", [.command, .shift])
+        add("New File…", #selector(newFile(_:)), "n", [.command, .option])
         let terminalTitle = "Open in \(TerminalLauncher.preferred.name)"
         add(terminalTitle, #selector(openInTerminal(_:)), "t", [.command, .option])
         if TerminalLauncher.installed.count > 1 {

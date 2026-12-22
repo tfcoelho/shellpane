@@ -403,6 +403,25 @@ extension SFTPError {
     }
 }
 
+/// ⌘D: a copy of a file or a whole folder next to it, at `destination`, on the same filesystem. On this Mac
+/// it's Finder's own copy; on a server each file goes through this Mac (SFTP has no copy), keeping its date.
+public func duplicateItem(_ source: FileEntry, on ops: FileSystemOps, to destination: String) async throws {
+    if ops is LocalOps {
+        try FileManager.default.copyItem(atPath: source.path, toPath: destination)
+        return
+    }
+    if source.attributes.fileType == .directory {
+        try await ops.mkdir(destination)
+        for child in try await ops.list(source.path) {
+            try Task.checkCancellation()
+            try await duplicateItem(child, on: ops, to: RemotePath.join(destination, child.name))
+        }
+        if let time = source.attributes.modificationTime { try? await ops.setModificationTime(destination, time) }
+    } else {
+        try await transferFile(source, from: ops, to: ops, destination: destination)
+    }
+}
+
 /// Deletes a file or a whole folder tree. Remote deletes are permanent; callers confirm first.
 public func deleteTree(at path: String, on ops: FileSystemOps) async throws {
     guard let attrs = try await ops.lstat(path) else { return }

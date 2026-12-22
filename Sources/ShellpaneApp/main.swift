@@ -62,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func copyToOtherPane(_ sender: Any?) { main?.copyToOtherPane(sender) }
     @objc func moveToOtherPane(_ sender: Any?) { main?.moveToOtherPane(sender) }
     @objc func newFolder(_ sender: Any?) { main?.activePane?.newFolder() }
+    @objc func newFile(_ sender: Any?) { main?.activePane?.newFile() }
+    @objc func duplicateSelection(_ sender: Any?) { main?.activePane?.duplicateSelected() }
     @objc func renameSelection(_ sender: Any?) { main?.activePane?.renameSelected() }
     @objc func deleteSelection(_ sender: Any?) { main?.activePane?.deleteSelected() }
     @objc func copyPath(_ sender: Any?) { main?.activePane?.copyPath() }
@@ -165,7 +167,9 @@ enum MainMenu {
             item("Connect to Server…", #selector(AppDelegate.connect(_:)), "k"),
             .separator(),
             item("New Folder…", #selector(AppDelegate.newFolder(_:)), "n", [.command, .shift]),
+            item("New File…", #selector(AppDelegate.newFile(_:)), "n", [.command, .option]),
             item("Open", #selector(AppDelegate.openSelection(_:)), down),
+            item("Duplicate", #selector(AppDelegate.duplicateSelection(_:)), "d"),
             item("Rename…", #selector(AppDelegate.renameSelection(_:))),  // Return, handled by the pane: a menu key would steal it from text fields
             .separator(),
             item("Copy to Other Pane", #selector(AppDelegate.copyToOtherPane(_:)), f5, []),
