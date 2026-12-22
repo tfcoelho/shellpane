@@ -37,6 +37,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, PaneDel
         static let refresh = NSToolbarItem.Identifier("refresh")
         static let hidden = NSToolbarItem.Identifier("hidden")
         static let history = NSToolbarItem.Identifier("history")
+        static let up = NSToolbarItem.Identifier("up")
         static let sync = NSToolbarItem.Identifier("sync")
         static let terminal = NSToolbarItem.Identifier("terminal")
         static let viewMode = NSToolbarItem.Identifier("viewMode")
@@ -227,6 +228,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, PaneDel
     func updateHistoryButtons() {
         if let mode = window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.viewMode }) as? NSToolbarItemGroup {
             mode.selectedIndex = [PaneViewController.ViewMode.list, .icons, .columns].firstIndex(of: activePane?.viewMode ?? .list) ?? 0
+        }
+        if let up = window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.up }) {
+            up.isEnabled = activePane.map { !$0.showsStart && !$0.showsTag && $0.location.path != "/" } ?? false
         }
         guard let group = window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.history }) as? NSToolbarItemGroup,
               group.subitems.count == 2 else { return }
@@ -868,7 +872,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, PaneDel
     // MARK: - Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, Item.history, Item.viewMode, Item.connect, Item.addPane, .flexibleSpace, Item.copy, Item.sync, Item.terminal, Item.refresh, Item.hidden, Item.activity, .inspectorTrackingSeparator, Item.inspector]
+        [.toggleSidebar, .sidebarTrackingSeparator, Item.history, Item.up, Item.viewMode, Item.connect, Item.addPane, .flexibleSpace, Item.copy, Item.sync, Item.terminal, Item.refresh, Item.hidden, Item.activity, .inspectorTrackingSeparator, Item.inspector]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -911,6 +915,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, PaneDel
             item.action = action
         }
         switch id {
+        case Item.up:
+            set("Enclosing Folder", "arrow.up", #selector(goUp(_:)), "Go to the enclosing folder (⌘↑)")
+            item.autovalidates = false   // enabled by updateHistoryButtons, off at the top of the disk
         case Item.connect: set("Connect", "plus.circle", #selector(showConnectPrompt(_:)), "Connect to a server (⌘K)")
         case Item.addPane: set("New Pane", "rectangle.split.2x1", #selector(splitRight(_:)), "Add a pane on the right (⌘\\), or below (⇧⌘\\)")
         case Item.copy: set("Transfer", "arrow.left.arrow.right", #selector(transferClicked(_:)), "Choose a pane to copy the selected files to (F5)")

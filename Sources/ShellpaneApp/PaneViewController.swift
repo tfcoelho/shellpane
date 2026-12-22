@@ -307,7 +307,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     let filterField = NSSearchField()
     /// Typing a path (click the path bar's empty part, ⌘L, ⇧⌘G): a field laid over the path bar.
     let pathField = NSTextField()
-    /// Moved after the host chip on a server, so user@host stays in view while typing.
+    /// Starts after the Up button (and the host chip on a server), so they stay in view while typing.
     private lazy var pathFieldLeading = pathField.leadingAnchor.constraint(equalTo: pathHost.leadingAnchor, constant: Tokens.Space.s6)
     private var filterHeight: NSLayoutConstraint?
     private(set) var filterText = ""
@@ -950,7 +950,6 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         }
         let loc = location
         let bookmarked = tag == nil && (delegate?.pane(self, isBookmarked: loc.path) ?? false)
-        if remote == nil { pathFieldLeading.constant = Tokens.Space.s6 }
         pathHost.rootView = AnyView(PathBar(
             remote: remote, path: loc.path, isBookmarked: bookmarked, isEditing: !pathField.isHidden,
             tag: tag.map { ($0.name, $0.nsColor.map { Color(nsColor: $0) }) },
@@ -963,10 +962,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             },
             onChipEnd: { [weak self] end in
                 // Reported during SwiftUI layout: change the constraint after it.
-                DispatchQueue.main.async {
-                    guard let self, self.location.session != nil else { return }
-                    self.pathFieldLeading.constant = end + Tokens.Space.s4
-                }
+                DispatchQueue.main.async { self?.pathFieldLeading.constant = end + Tokens.Space.s4 }
             },
             onClose: { [weak self] in
                 guard let self else { return }
@@ -979,6 +975,11 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             onPaneDrag: { [weak self] phase in
                 guard let self else { return }
                 self.delegate?.paneDragged(self, tab: nil, phase: phase)
+            },
+            onUp: { [weak self] in
+                guard let self else { return }
+                self.delegate?.paneDidBecomeActive(self)
+                self.goUp()
             }))
 
         let selected = selectedEntries

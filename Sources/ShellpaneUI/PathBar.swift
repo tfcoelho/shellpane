@@ -3,7 +3,7 @@ import SwiftUI
 /// A drag of a pane by its path bar or a tab: the window works out where it's going from the pointer.
 public enum PaneDragPhase: Sendable { case changed, ended }
 
-/// Where a pane is: optional host chip, then breadcrumb segments. Click a segment to go there.
+/// Where a pane is: an Up button, the host chip on a server, then breadcrumb segments. Click a segment to go there.
 /// Click the empty part (or ⌘L / ⇧⌘G) to type a path: the pane puts its own text field over the bar,
 /// after the host chip.
 /// At the end: ☆ adds the folder to Favorite Folders, the copy button copies its path, × closes the pane.
@@ -35,8 +35,10 @@ public struct PathBar: View {
     /// true: as "host:/path" (or "user@host:/path"), ready for scp or rsync.
     let onCopy: (_ remoteForm: Bool) -> Void
     let onToggleBookmark: () -> Void
-    /// Where the host chip ends, in the bar's coordinates: the pane starts its path field after it.
+    /// Where the Up button and host chip end, in the bar's coordinates: the pane starts its path field after them.
     let onChipEnd: (CGFloat) -> Void
+    /// The Up button at the bar's start: this pane's enclosing folder (nil: no button).
+    let onUp: (() -> Void)?
     let onClose: (() -> Void)?
     /// New pane beside this one: to the right, or below when `down`.
     let onSplit: ((_ down: Bool) -> Void)?
@@ -49,7 +51,8 @@ public struct PathBar: View {
                 onNavigate: @escaping (String) -> Void = { _ in }, onEdit: @escaping () -> Void = {},
                 onCopy: @escaping (_ remoteForm: Bool) -> Void = { _ in }, onToggleBookmark: @escaping () -> Void = {},
                 onChipEnd: @escaping (CGFloat) -> Void = { _ in }, onClose: (() -> Void)? = nil,
-                onSplit: ((_ down: Bool) -> Void)? = nil, onPaneDrag: ((PaneDragPhase) -> Void)? = nil) {
+                onSplit: ((_ down: Bool) -> Void)? = nil, onPaneDrag: ((PaneDragPhase) -> Void)? = nil,
+                onUp: (() -> Void)? = nil) {
         self.remote = remote
         self.path = path
         self.isBookmarked = isBookmarked
@@ -63,6 +66,7 @@ public struct PathBar: View {
         self.onClose = onClose
         self.onSplit = onSplit
         self.onPaneDrag = onPaneDrag
+        self.onUp = onUp
     }
 
     /// "/var/www/site" -> [("/", "/"), ("var", "/var"), ("www", "/var/www"), ("site", "/var/www/site")]
@@ -80,6 +84,20 @@ public struct PathBar: View {
         VStack(spacing: 0) {
             if let remote { ConnectionBar(colour: remote.colour) }
             HStack(spacing: Tokens.Space.s4) {
+                HStack(spacing: Tokens.Space.s4) {
+                if tag == nil, let onUp {
+                    Button(action: onUp) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(path == "/" ? Tokens.Colors.textMuted.opacity(0.4) : Tokens.Colors.textMuted)
+                    .disabled(path == "/")
+                    .help("Enclosing folder (⌘↑)")
+                    .accessibilityLabel("Go to the enclosing folder")
+                }
                 if let remote {
                     HStack(spacing: Tokens.Space.s4) {
                         ServerBadge(icon: remote.icon ?? "terminal", colour: remote.colour, size: 15)
@@ -93,14 +111,16 @@ public struct PathBar: View {
                         .overlay(Capsule().strokeBorder(Tokens.Colors.border))
                         .accessibilityLabel("Connected to \(remote.host) as \(remote.user)")
                         .fixedSize()          // the server never shortens; long paths do
-                        .background(GeometryReader { g in
-                            let end = g.frame(in: .named(Self.space)).maxX
-                            Color.clear
-                                .onAppear { onChipEnd(end) }
-                                .onChange(of: end) { _, x in onChipEnd(x) }
-                        })
                         .gesture(paneDrag)
                 }
+                }
+                .fixedSize()
+                .background(GeometryReader { g in
+                    let end = g.frame(in: .named(Self.space)).maxX
+                    Color.clear
+                        .onAppear { onChipEnd(end) }
+                        .onChange(of: end) { _, x in onChipEnd(x) }
+                })
                 Group {
                     if let tag {
                         HStack(spacing: Tokens.Space.s4) {
