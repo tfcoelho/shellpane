@@ -73,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func importServers(_ sender: Any?) { main?.importServers(sender) }
     @objc func toggleFilter(_ sender: Any?) { main?.toggleFilter(sender) }
     @objc func find(_ sender: Any?) { main?.activePane?.startFind() }
+    @objc func showShortcuts(_ sender: Any?) { Shortcuts.show() }
+    @objc func openProjectPage(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://github.com/tfcoelho/shellpane")!)
+    }
 
     private var settingsWindow: NSWindow?
     @objc func showSettings(_ sender: Any?) {
@@ -245,6 +249,16 @@ enum MainMenu {
         windowTop.submenu = windowMenu
         menu.addItem(windowTop)
         NSApp.windowsMenu = windowMenu
+        // Help: macOS puts its search of every menu command here, and the shortcuts window lists the
+        // keys that aren't in any menu.
+        let helpMenu = NSMenu(title: "Help")
+        helpMenu.addItem(item("Keyboard Shortcuts", #selector(AppDelegate.showShortcuts(_:)), "/"))
+        helpMenu.addItem(.separator())
+        helpMenu.addItem(item("Shellpane on GitHub", #selector(AppDelegate.openProjectPage(_:))))
+        let helpTop = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
+        helpTop.submenu = helpMenu
+        menu.addItem(helpTop)
+        NSApp.helpMenu = helpMenu
         return menu
     }
 }
@@ -383,7 +397,10 @@ enum Snapshot {
             if args.contains("--light") { controller.window?.appearance = NSAppearance(named: .aqua) }
             try? await Task.sleep(for: .milliseconds(300))
             // With --sheet, capture the sheet window instead of the main window.
-            let target = value("--sheet") != nil ? (controller.window?.attachedSheet ?? controller.window) : controller.window
+            // --shortcuts: the Keyboard Shortcuts window instead of the main one
+            if args.contains("--shortcuts") { Shortcuts.show() }
+            let target = args.contains("--shortcuts") ? NSApp.windows.first { $0.title == "Keyboard Shortcuts" }
+                : value("--sheet") != nil ? (controller.window?.attachedSheet ?? controller.window) : controller.window
             guard let frameView = target?.contentView?.superview else { exit(1) }
             frameView.layoutSubtreeIfNeeded()
             guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { exit(1) }
