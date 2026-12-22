@@ -41,7 +41,13 @@ public sealed class Database : IDisposable
         {
             _connection.Open();
             Execute("PRAGMA foreign_keys = ON");
-            if (path != ":memory:") Query("PRAGMA journal_mode = WAL");
+            if (path != ":memory:")
+            {
+                Query("PRAGMA journal_mode = WAL");
+                // With WAL this can't corrupt the file; it only skips waiting for the disk after each small change
+                // (a line in the activity log, a setting), which happens on the UI thread.
+                Execute("PRAGMA synchronous = NORMAL");
+            }
             Migrate(migrations);
         }
         catch (SqliteException e)

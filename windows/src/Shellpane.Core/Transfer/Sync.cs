@@ -126,7 +126,8 @@ public static class SyncEngine
         if (!options.IsValid) throw new SyncException();
         var items = new List<SyncItem>();
         var compared = new int[1];
-        await WalkAsync("", leftRoot, rightRoot, left, right, options, items, compared, progress, cancellation).ConfigureAwait(false);
+        bool Wanted(FileEntry e) => options.Subfolders && !Excluded(e.Name, e.Name, options);
+        await WalkAsync("", leftRoot, rightRoot, new ReadAhead(left, Wanted), new ReadAhead(right, Wanted), options, items, compared, progress, cancellation).ConfigureAwait(false);
         if (options.SkipEmptyFolders) items = DropEmptyFolderCreations(items);
         return new SyncPlan(items, options);
     }
@@ -141,7 +142,7 @@ public static class SyncEngine
         return o.Excludes.Any(p => Glob.Match(p, name) || Glob.Match(p, relative));
     }
 
-    static async Task WalkAsync(string relative, string lPath, string rPath, IFileSystemOps left, IFileSystemOps right, SyncOptions o,
+    static async Task WalkAsync(string relative, string lPath, string rPath, ReadAhead left, ReadAhead right, SyncOptions o,
                                 List<SyncItem> items, int[] compared, Action<int>? progress, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -195,7 +196,7 @@ public static class SyncEngine
     }
 
     /// <summary>Something exists on one side only: an add (towards the other side) or an orphan (to delete).</summary>
-    static async Task OnlyOneSideAsync(string rel, FileEntry e, bool isLeft, IFileSystemOps ops, SyncOptions o, List<SyncItem> items,
+    static async Task OnlyOneSideAsync(string rel, FileEntry e, bool isLeft, ReadAhead ops, SyncOptions o, List<SyncItem> items,
                                        int[] compared, CancellationToken cancellation)
     {
         var isSource = o.Direction == SyncDirection.Both || (isLeft ? o.Direction == SyncDirection.LeftToRight : o.Direction == SyncDirection.RightToLeft);
@@ -258,9 +259,15 @@ public static class SyncEngine
     /// <summary>Drops "create folder" items for folders that would end up with no files.</summary>
     internal static List<SyncItem> DropEmptyFolderCreations(List<SyncItem> items)
     {
-        var files = items.Where(i => !i.IsDirectory && i.Action is SyncAction.CopyToRight or SyncAction.CopyToLeft).Select(i => i.RelativePath).ToList();
+        // Every folder that has a file to copy somewhere below it.
+        var needed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var i in items.Where(i => i.Action is SyncAction.CopyToRight or SyncAction.CopyToLeft))
+        {
+            for (var slash = i.RelativePath.LastIndexOf('/'); slash > 0; slash = i.RelativePath.LastIndexOf('/', slash - 1))
+                if (!needed.Add(i.RelativePath[..slash])) break;
+        }
         return items.Where(i => i.Action is not (SyncAction.CreateFolderRight or SyncAction.CreateFolderLeft) ||
-                                files.Any(f => f.StartsWith(i.RelativePath + "/", StringComparison.Ordinal))).ToList();
+                                needed.Contains(i.RelativePath)).ToList();
     }
 
     /// <summary>A relative "a/b/c" path under a root, in that filesystem's spelling.</summary>

@@ -126,9 +126,9 @@ public sealed partial class SftpClient : IDisposable
         if (first) Closed?.Invoke(error.Message);
     }
 
-    async Task<Reply> RequestAsync(PacketType type, string? path, Action<WireWriter> build)
+    async Task<Reply> RequestAsync(PacketType type, string? path, Action<WireWriter> build, int capacity = 128)
     {
-        var w = new WireWriter();
+        var w = new WireWriter(capacity);
         w.Byte((byte)type);
         var completion = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
         uint id;
@@ -244,10 +244,17 @@ public sealed partial class SftpClient : IDisposable
             w.String(handle.Raw);
             w.UInt64(offset);
             w.String(data.Span);
-        }).ConfigureAwait(false));
+        }, data.Length + handle.Raw.Length + 32).ConfigureAwait(false));
     }
 
-    /// <summary>Lists a directory, without "." and "..". Symlinks get their target type filled in.</summary>
+    /// <summary>Most folder reads asked for at once. Each brings about 100 names from OpenSSH.</summary>
+    const int ReaddirDepth = 16;
+
+    /// <summary>
+    /// Lists a directory, without "." and "..". Symlinks get their target type filled in. Reads are pipelined, starting
+    /// with two (a small folder's names, and "that was all") and doubling, so a big folder on a faraway server takes a
+    /// few round trips rather than one per hundred files.
+    /// </summary>
     public async Task<List<FileEntry>> ListAsync(string path)
     {
         var reply = await RequestAsync(PacketType.Opendir, path, w => w.String(path)).ConfigureAwait(false);
@@ -256,10 +263,24 @@ public sealed partial class SftpClient : IDisposable
         var entries = new List<FileEntry>();
         try
         {
+            var asked = new Queue<Task<Reply>>();
+            var depth = 2;
+            var ended = false;
             while (true)
             {
-                var batch = await RequestAsync(PacketType.Readdir, path, w => w.String(handle.Raw)).ConfigureAwait(false);
-                if (IsEof(batch)) break;
+                while (!ended && asked.Count < depth) asked.Enqueue(RequestAsync(PacketType.Readdir, path, w => w.String(handle.Raw)));
+                if (asked.Count == 0) break;
+                Reply batch;
+                try { batch = await asked.Dequeue().ConfigureAwait(false); }
+                catch (SftpStatusException) when (ended) { continue; }  // asked past the end: some servers call that an error
+                catch
+                {
+                    // The other reads fail the same way; look at each so none is reported as an error nobody handled.
+                    foreach (var t in asked) _ = t.ContinueWith(x => x.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                    throw;
+                }
+                if (IsEof(batch)) { ended = true; continue; }
+                depth = Math.Min(depth * 2, ReaddirDepth);
                 if (batch.Type != PacketType.Name) throw new SftpException($"The server sent an unexpected reply: readdir returned {batch.Type}");
                 var count = batch.Reader.UInt32();
                 for (var i = 0; i < count; i++)
@@ -275,7 +296,8 @@ public sealed partial class SftpClient : IDisposable
         }
         finally
         {
-            try { await CloseAsync(handle).ConfigureAwait(false); } catch { }
+            // The names are here: no need to wait another round trip for the server to say it closed the folder.
+            _ = CloseAsync(handle).ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         }
 
         // Resolve symlink targets in parallel; a dangling link just stays a link.

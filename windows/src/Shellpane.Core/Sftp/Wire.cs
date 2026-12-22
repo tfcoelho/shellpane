@@ -7,7 +7,15 @@ namespace Shellpane.Core.Sftp;
 
 internal sealed class WireWriter
 {
-    readonly MemoryStream _data = new();
+    readonly MemoryStream _data;
+
+    /// <param name="capacity">Room for the whole packet, when the caller knows it: a 32 KB write then isn't copied as it grows.</param>
+    public WireWriter(int capacity = 128)
+    {
+        _data = new MemoryStream(capacity + 4);
+        _data.SetLength(4);  // the packet's length goes here, see Framed
+        _data.Position = 4;
+    }
 
     public void Byte(byte v) => _data.WriteByte(v);
 
@@ -48,13 +56,11 @@ internal sealed class WireWriter
     }
 
     /// <summary>Prefixed with the uint32 packet length.</summary>
-    public byte[] Framed()
+    public ReadOnlyMemory<byte> Framed()
     {
-        var body = _data.GetBuffer().AsSpan(0, (int)_data.Length);
-        var output = new byte[body.Length + 4];
-        BinaryPrimitives.WriteUInt32BigEndian(output, (uint)body.Length);
-        body.CopyTo(output.AsSpan(4));
-        return output;
+        var packet = _data.GetBuffer().AsMemory(0, (int)_data.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(packet.Span, (uint)(packet.Length - 4));
+        return packet;
     }
 }
 

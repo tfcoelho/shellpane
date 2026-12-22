@@ -21,7 +21,8 @@ public sealed record SearchSummary(int Found, int FoldersSearched, bool Truncate
 
 /// <summary>
 /// Ctrl+F: finds files and folders by name below a folder, on this PC or a server. Walks breadth first, so nearby matches
-/// come first; doesn't follow links to folders (they can loop); keeps going past folders it can't read.
+/// come first; doesn't follow links to folders (they can loop); keeps going past folders it can't read. Several folders
+/// are read at once, and looked at in the same order as if they weren't.
 /// </summary>
 public static class FileSearch
 {
@@ -29,7 +30,7 @@ public static class FileSearch
     {
         var q = query.Trim();
         if (q.Length == 0) return false;
-        if (q.IndexOfAny(['*', '?', '[']) >= 0) return Glob.Match(q.ToLowerInvariant(), name.ToLowerInvariant());
+        if (q.AsSpan().IndexOfAny('*', '?', '[') >= 0) return Glob.Match(q.ToLowerInvariant(), name.ToLowerInvariant());
         return name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
     }
 
@@ -40,14 +41,15 @@ public static class FileSearch
         queue.Enqueue((root, "", 0));
         int count = 0, folders = 0;
         var unreadable = new List<string>();
-        while (queue.Count > 0)
+        var reading = new Queue<(string Path, string Relative, int Depth, Task<(List<FileEntry>? Entries, Exception? Error)> Listing)>();
+        while (queue.Count > 0 || reading.Count > 0)
         {
             cancellation.ThrowIfCancellationRequested();
-            var (path, relative, depth) = queue.Dequeue();
-            List<FileEntry> entries;
-            try { entries = await ops.ListAsync(path).ConfigureAwait(false); }
-            catch (SftpConnectionClosedException) { throw; }
-            catch (Exception) { if (unreadable.Count < 100) unreadable.Add(path); continue; }
+            while (reading.Count < AtOnce && queue.TryDequeue(out var next)) reading.Enqueue((next.Path, next.Relative, next.Depth, ReadAsync(ops, next.Path)));
+            var (path, relative, depth, listing) = reading.Dequeue();
+            var (entries, error) = await listing.ConfigureAwait(false);
+            if (error is SftpConnectionClosedException) throw error;
+            if (entries == null) { if (unreadable.Count < 100) unreadable.Add(path); continue; }
             folders++;
             progress?.Invoke(relative);
             var hits = new List<SearchHit>();
@@ -68,5 +70,14 @@ public static class FileSearch
             if (count >= options.MaxResults) return new SearchSummary(count, folders, true, unreadable);
         }
         return new SearchSummary(count, folders, false, unreadable);
+    }
+
+    static readonly int AtOnce = Math.Clamp(Environment.ProcessorCount, 2, 8);
+
+    /// <summary>Never throws: a search that stops early leaves listings behind that nobody waits for.</summary>
+    static async Task<(List<FileEntry>?, Exception?)> ReadAsync(IFileSystemOps ops, string path)
+    {
+        try { return (await ops.ListAsync(path).ConfigureAwait(false), null); }
+        catch (Exception e) { return (null, e); }
     }
 }

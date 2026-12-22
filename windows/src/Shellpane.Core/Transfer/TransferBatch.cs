@@ -128,29 +128,30 @@ public sealed class TransferBatch
     internal async Task<Plan> PlanAsync(CancellationToken cancellation)
     {
         var plan = new Plan();
+        var lister = new ReadAhead(_from);
         foreach (var source in Sources)
         {
             cancellation.ThrowIfCancellationRequested();
             var dest = _to.Join(DestinationFolder, source.Name);
             if (_from.Identity == _to.Identity && IsInside(dest, source.Path)) throw TransferException.IntoItself(source.Name);
-            await AddAsync(source, dest, DestinationFolder, plan, cancellation).ConfigureAwait(false);
+            await AddAsync(source, dest, DestinationFolder, plan, lister, cancellation).ConfigureAwait(false);
         }
         return plan;
     }
 
-    async Task AddAsync(FileEntry entry, string dest, string folder, Plan plan, CancellationToken cancellation)
+    async Task AddAsync(FileEntry entry, string dest, string folder, Plan plan, ReadAhead lister, CancellationToken cancellation)
     {
         switch (entry.Attributes.FileType)
         {
             case FileType.Directory:
                 plan.Folders.Add(dest);
                 if (entry.Attributes.ModificationTime is uint t) plan.FolderTimes.Add((dest, t));
-                foreach (var child in (await _from.ListAsync(entry.Path).ConfigureAwait(false)).OrderBy(c => c.Name, StringComparer.Ordinal))
+                foreach (var child in (await lister.ListAsync(entry.Path).ConfigureAwait(false)).OrderBy(c => c.Name, StringComparer.Ordinal))
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    await AddAsync(child, _to.Join(dest, child.Name), dest, plan, cancellation).ConfigureAwait(false);
+                    await AddAsync(child, _to.Join(dest, child.Name), dest, plan, lister, cancellation).ConfigureAwait(false);
                 }
-                if (Mode == TransferMode.Move) plan.SourceFoldersToRemove.Insert(0, entry.Path);
+                if (Mode == TransferMode.Move) plan.SourceFoldersToRemove.Add(entry.Path);  // after its own folders: deepest first
                 break;
             case FileType.Symlink when entry.TargetType == FileType.Directory:
                 // Following folder links could loop forever.
@@ -177,10 +178,11 @@ public sealed class TransferBatch
             var plan = await PlanAsync(cancellation).ConfigureAwait(false);
             var total = plan.Files.Aggregate(0UL, (a, f) => a + (f.Source.Attributes.Size ?? 0));
             Update(p => p with { FilesTotal = plan.Files.Count, BytesTotal = total, State = BatchState.Running });
+            var fresh = new HashSet<string>();
             foreach (var folder in plan.Folders)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (await _to.LstatAsync(folder).ConfigureAwait(false) == null) await _to.MkdirAsync(folder).ConfigureAwait(false);
+                await MakeFolderAsync(folder, fresh).ConfigureAwait(false);
             }
             await CopyFilesAsync(plan.Files, cancellation).ConfigureAwait(false);
             // Folder dates last, deepest first: copying files into a folder changes its date.
@@ -207,6 +209,24 @@ public sealed class TransferBatch
         {
             Update(p => p with { State = BatchState.Failed, FailureMessage = e.Message });
         }
+    }
+
+    /// <summary>
+    /// Creates a destination folder unless it's there. Inside a folder this batch just made there's nothing yet, so it
+    /// isn't looked for first (a round trip saved per folder); if it's there after all ("Docs" and "docs" from a server,
+    /// onto a disk that ignores case), the two become one folder, as they would have.
+    /// </summary>
+    async Task MakeFolderAsync(string folder, HashSet<string> fresh)
+    {
+        var inFresh = fresh.Contains(_to.Parent(folder));
+        if (!inFresh && await _to.LstatAsync(folder).ConfigureAwait(false) != null) return;
+        try { await _to.MkdirAsync(folder).ConfigureAwait(false); }
+        catch (Exception e) when (inFresh && e is not SftpConnectionClosedException)
+        {
+            if (await _to.LstatAsync(folder).ConfigureAwait(false) == null) throw;
+            return;
+        }
+        fresh.Add(folder);
     }
 
     static string Plural(int n, string word) => $"{n} {word}{(n == 1 ? "" : "s")}";
@@ -435,7 +455,12 @@ public static class TransferFile
     {
         await using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16,
                                                FileOptions.Asynchronous | FileOptions.SequentialScan);
-        await using var output = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous);
+        // The size is known: the disk sets the space aside in one go, and says so now if there isn't enough.
+        await using var output = new FileStream(to, new FileStreamOptions
+        {
+            Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None, BufferSize = 0, Options = FileOptions.Asynchronous,
+            PreallocationSize = input.Length,
+        });
         var total = (ulong)input.Length;
         var buffer = new byte[1 << 20];
         ulong done = 0;
@@ -483,16 +508,49 @@ public static class Tree
         if (attrs == null) return;
         if (attrs.FileType == FileType.Directory)
         {
-            foreach (var child in await ops.ListAsync(path).ConfigureAwait(false))
-            {
-                cancellation.ThrowIfCancellationRequested();
-                await DeleteAsync(child.Path, ops, cancellation).ConfigureAwait(false);
-            }
+            await DeleteContentsAsync(path, ops, cancellation).ConfigureAwait(false);
             await ops.RemoveDirectoryAsync(path).ConfigureAwait(false);
         }
         else
         {
             await ops.RemoveFileAsync(path).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The listing says what each item is, so none is looked up again; files on a server are removed several at a time.
+    /// Links are removed, never followed. The first failure stops it, once the removals already asked for are answered.
+    /// </summary>
+    static async Task DeleteContentsAsync(string folder, IFileSystemOps ops, CancellationToken cancellation)
+    {
+        var atOnce = ops.IsRemote ? 16 : 1;
+        var removing = new Queue<Task>();
+        try
+        {
+            foreach (var child in await ops.ListAsync(folder).ConfigureAwait(false))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                switch (child.Attributes.FileType)
+                {
+                    case FileType.Directory:
+                        await DeleteContentsAsync(child.Path, ops, cancellation).ConfigureAwait(false);
+                        await ops.RemoveDirectoryAsync(child.Path).ConfigureAwait(false);
+                        break;
+                    case FileType.Unknown:  // the server didn't say
+                        await DeleteAsync(child.Path, ops, cancellation).ConfigureAwait(false);
+                        break;
+                    default:
+                        if (removing.Count >= atOnce) await removing.Dequeue().ConfigureAwait(false);
+                        removing.Enqueue(ops.RemoveFileAsync(child.Path));
+                        break;
+                }
+            }
+        }
+        catch
+        {
+            try { await Task.WhenAll(removing).ConfigureAwait(false); } catch { }
+            throw;
+        }
+        await Task.WhenAll(removing).ConfigureAwait(false);
     }
 }

@@ -65,7 +65,8 @@ public sealed partial class SftpClient
             ulong done = 0;
             progress?.Invoke(0, total);
 
-            var inFlight = new List<Task<(ulong Offset, uint Asked, byte[]? Data)>>();
+            // Taken in the order they were asked for: servers answer in order, and the file is written front to back.
+            var inFlight = new Queue<Task<(ulong Offset, uint Asked, byte[]? Data)>>();
             ulong next = 0;
             ulong? eofAt = null;
             const uint chunk = ChunkSize;
@@ -83,7 +84,7 @@ public sealed partial class SftpClient
             {
                 while (inFlight.Count < PipelineDepth && (Limit() is not ulong l || next < l))
                 {
-                    inFlight.Add(Read(next, chunk));
+                    inFlight.Enqueue(Read(next, chunk));
                     next += chunk;
                 }
             }
@@ -91,10 +92,7 @@ public sealed partial class SftpClient
             Fill();
             while (inFlight.Count > 0)
             {
-                var finished = await Task.WhenAny(inFlight).ConfigureAwait(false);
-                inFlight.Remove(finished);
-                cancellation.ThrowIfCancellationRequested();
-                var (offset, asked, data) = await finished.ConfigureAwait(false);
+                var (offset, asked, data) = await inFlight.Dequeue().WaitAsync(cancellation).ConfigureAwait(false);
                 if (data is { Length: > 0 })
                 {
                     await RandomAccess.WriteAsync(file, data, (long)offset, cancellation).ConfigureAwait(false);
@@ -105,7 +103,7 @@ public sealed partial class SftpClient
                     {
                         // Short read: ask for the rest of this chunk.
                         var rest = offset + (ulong)data.Length;
-                        inFlight.Add(Read(rest, asked - (uint)data.Length));
+                        inFlight.Enqueue(Read(rest, asked - (uint)data.Length));
                     }
                 }
                 else
@@ -160,7 +158,7 @@ public sealed partial class SftpClient
             ulong done = 0;
             ulong offset = 0;
             progress?.Invoke(0, total);
-            var inFlight = new List<Task<int>>();
+            var inFlight = new Queue<Task<int>>();
             var eof = false;
             while (true)
             {
@@ -171,15 +169,12 @@ public sealed partial class SftpClient
                     if (n == 0) { eof = true; break; }
                     var o = offset;
                     var slice = buffer.AsMemory(0, n);
-                    inFlight.Add(WriteAsync(handle, o, slice).ContinueWith(t => { t.GetAwaiter().GetResult(); return n; },
+                    inFlight.Enqueue(WriteAsync(handle, o, slice).ContinueWith(t => { t.GetAwaiter().GetResult(); return n; },
                                                                          TaskContinuationOptions.ExecuteSynchronously));
                     offset += (ulong)n;
                 }
                 if (inFlight.Count == 0) break;
-                var finished = await Task.WhenAny(inFlight).ConfigureAwait(false);
-                inFlight.Remove(finished);
-                var written = await finished.ConfigureAwait(false);
-                cancellation.ThrowIfCancellationRequested();
+                var written = await inFlight.Dequeue().WaitAsync(cancellation).ConfigureAwait(false);
                 done += (ulong)written;
                 progress?.Invoke(done, total);
                 if (throttle != null) await throttle(written, cancellation).ConfigureAwait(false);

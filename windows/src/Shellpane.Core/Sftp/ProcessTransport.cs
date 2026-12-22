@@ -89,7 +89,7 @@ public sealed class ProcessTransport : IDisposable
         thread.Start();
     }
 
-    internal async Task SendAsync(byte[] packet)
+    internal async Task SendAsync(ReadOnlyMemory<byte> packet)
     {
         lock (_lock)
         {

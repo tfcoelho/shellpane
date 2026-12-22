@@ -116,7 +116,9 @@ public sealed class LocalOps : IFileSystemOps
     public static FileAttributes Attributes(FileSystemInfo info)
     {
         uint type;
-        if (info.LinkTarget != null) type = 0xA000;
+        // LinkTarget opens the item (and, on a network drive, asks the server); only reparse points can be links, and the
+        // listing already says which those are.
+        if ((info.Attributes & IOFileAttributes.ReparsePoint) != 0 && info.LinkTarget != null) type = 0xA000;
         else if (info is DirectoryInfo) type = 0x4000;
         else type = 0x8000;
         uint perms;
@@ -236,6 +238,47 @@ public sealed class LocalOps : IFileSystemOps
     static extern int SHFileOperation(ref ShFileOpStruct op);
 }
 
+/// <summary>
+/// Lists folders ahead of a walk down a tree: once a folder is listed, the folders in it are asked for in the background,
+/// a few at a time, so the walk finds them ready. On a server that saves most of the waiting. For one walk by one caller.
+/// </summary>
+/// <param name="wanted">Which folders the walk will go into; the others aren't read.</param>
+internal sealed class ReadAhead(IFileSystemOps ops, Func<FileEntry, bool>? wanted = null)
+{
+    const int AtOnce = 8;
+    /// <summary>Listings held for the walk at most: a folder with thousands of folders isn't all read in advance.</summary>
+    const int Held = 256;
+    readonly SemaphoreSlim _slots = new(AtOnce, AtOnce);
+    readonly Dictionary<string, Task<List<FileEntry>>> _ahead = new();
+
+    public async Task<List<FileEntry>> ListAsync(string path)
+    {
+        var entries = await (_ahead.Remove(path, out var ready) ? ready : ops.ListAsync(path)).ConfigureAwait(false);
+        foreach (var e in entries)
+        {
+            if (_ahead.Count >= Held) break;
+            if (e.Attributes.FileType != FileType.Directory || wanted?.Invoke(e) == false) continue;
+            _ahead.TryAdd(e.Path, Ahead(e.Path));
+        }
+        return entries;
+    }
+
+    Task<List<FileEntry>> Ahead(string path)
+    {
+        var listing = Run();
+        // The walk may stop, or skip this folder: its error is then nobody's.
+        _ = listing.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        return listing;
+
+        async Task<List<FileEntry>> Run()
+        {
+            await _slots.WaitAsync().ConfigureAwait(false);
+            try { return await ops.ListAsync(path).ConfigureAwait(false); }
+            finally { _slots.Release(); }
+        }
+    }
+}
+
 public sealed class RemoteOps : IFileSystemOps
 {
     /// <param name="identity">Something stable per server session, e.g. the favorite id.</param>
@@ -335,7 +378,21 @@ public static class FileNames
 /// <summary>fnmatch(3) with no flags: "*" and "?" match any character, "/" included; "[...]" sets.</summary>
 public static class Glob
 {
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Text.RegularExpressions.Regex?> Known = new();
+
     public static bool Match(string pattern, string text)
+    {
+        // A search or a sync tries the same few patterns on every name: translate each pattern once.
+        if (!Known.TryGetValue(pattern, out var regex))
+        {
+            if (Known.Count >= 200) Known.Clear();
+            Known[pattern] = regex = Translate(pattern);
+        }
+        return regex?.IsMatch(text) ?? false;
+    }
+
+    /// <summary>null when the pattern isn't valid (it then matches nothing).</summary>
+    static System.Text.RegularExpressions.Regex? Translate(string pattern)
     {
         var regex = new System.Text.StringBuilder("^");
         for (var i = 0; i < pattern.Length; i++)
@@ -362,7 +419,7 @@ public static class Glob
             }
         }
         regex.Append('$');
-        try { return System.Text.RegularExpressions.Regex.IsMatch(text, regex.ToString(), System.Text.RegularExpressions.RegexOptions.Singleline); }
-        catch (ArgumentException) { return false; }
+        try { return new(regex.ToString(), System.Text.RegularExpressions.RegexOptions.Singleline); }
+        catch (ArgumentException) { return null; }
     }
 }

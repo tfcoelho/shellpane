@@ -47,13 +47,19 @@ public sealed record FileEntry
         Name = name;
         Path = path;
         Attributes = attributes;
-        RawName = rawName ?? Encoding.UTF8.GetBytes(name);
+        _rawName = rawName;
         TargetType = targetType;
     }
 
     public string Name { get; init; }
     /// <summary>The name exactly as the server sent it.</summary>
-    public byte[] RawName { get; init; }
+    public byte[] RawName
+    {
+        get => _rawName ?? Encoding.UTF8.GetBytes(Name);
+        init => _rawName = value;
+    }
+    /// <summary>Kept only when it came from a server: a folder of thousands of local files doesn't need every name twice.</summary>
+    readonly byte[]? _rawName;
     public string Path { get; init; }
     public FileAttributes Attributes { get; init; }
     /// <summary>For symlinks: the type of what the link points to, when known.</summary>
