@@ -17,6 +17,11 @@ struct TabStrip: View {
     let onNew: () -> Void
     /// A tab dragged to a pane's edge becomes a pane; dragged onto another pane, it joins that pane's tabs.
     var onDrag: (Int, PaneDragPhase) -> Void = { _, _ in }
+    /// The tab files are being dragged over: they'd land in its folder.
+    var dropTarget: Int?
+    /// Where each tab is ("tab:INDEX"), so files can be dropped on it.
+    var onDropTargets: ([String: CGRect]) -> Void = { _ in }
+    private static let space = "TabStrip"
 
     var body: some View {
         HStack(spacing: 0) {
@@ -36,7 +41,11 @@ struct TabStrip: View {
                 }
                 .padding(.horizontal, Tokens.Space.s8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(item.isCurrent ? Tokens.Colors.bg : Tokens.Colors.surface)
+                .background(dropTarget == item.index ? Tokens.Colors.accent.opacity(0.3)
+                            : item.isCurrent ? Tokens.Colors.bg : Tokens.Colors.surface)
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: DropTargetFramesKey.self, value: ["tab:\(item.index)": g.frame(in: .named(Self.space))])
+                })
                 .overlay(alignment: .trailing) { Rectangle().fill(Tokens.Colors.border).frame(width: 1) }
                 .contentShape(Rectangle())
                 .onTapGesture { onSelect(item.index) }
@@ -56,5 +65,7 @@ struct TabStrip: View {
         .frame(height: Tokens.Size.tabBar)
         .background(Tokens.Colors.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(Tokens.Colors.border).frame(height: 1) }
+        .coordinateSpace(name: Self.space)
+        .onPreferenceChange(DropTargetFramesKey.self) { frames in onDropTargets(frames) }
     }
 }

@@ -3,6 +3,15 @@ import SwiftUI
 /// A drag of a pane by its path bar or a tab: the window works out where it's going from the pointer.
 public enum PaneDragPhase: Sendable { case changed, ended }
 
+/// Where each place that takes dropped files is in a bar (a folder in the path bar, a tab), by id, in the bar's
+/// own coordinates (top-left origin). The AppKit view hosting the bar uses them to take drops.
+public struct DropTargetFramesKey: PreferenceKey {
+    public static let defaultValue: [String: CGRect] = [:]
+    public static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 /// Where a pane is: an Up button, the host chip on a server, then breadcrumb segments. Click a segment to go there.
 /// Click the empty part (or ⌘L / ⇧⌘G) to type a path: the pane puts its own text field over the bar,
 /// after the host chip.
@@ -39,6 +48,10 @@ public struct PathBar: View {
     let onChipEnd: (CGFloat) -> Void
     /// The Up button at the bar's start: this pane's enclosing folder (nil: no button).
     let onUp: (() -> Void)?
+    /// The folder files are being dragged over, lit up to show where they'd land.
+    let dropTarget: String?
+    /// Where each folder in the bar is, keyed by its path, so files can be dropped on it.
+    let onDropTargets: ([String: CGRect]) -> Void
     let onClose: (() -> Void)?
     /// New pane beside this one: to the right, or below when `down`.
     let onSplit: ((_ down: Bool) -> Void)?
@@ -52,7 +65,8 @@ public struct PathBar: View {
                 onCopy: @escaping (_ remoteForm: Bool) -> Void = { _ in }, onToggleBookmark: @escaping () -> Void = {},
                 onChipEnd: @escaping (CGFloat) -> Void = { _ in }, onClose: (() -> Void)? = nil,
                 onSplit: ((_ down: Bool) -> Void)? = nil, onPaneDrag: ((PaneDragPhase) -> Void)? = nil,
-                onUp: (() -> Void)? = nil) {
+                onUp: (() -> Void)? = nil, dropTarget: String? = nil,
+                onDropTargets: @escaping ([String: CGRect]) -> Void = { _ in }) {
         self.remote = remote
         self.path = path
         self.isBookmarked = isBookmarked
@@ -67,6 +81,8 @@ public struct PathBar: View {
         self.onSplit = onSplit
         self.onPaneDrag = onPaneDrag
         self.onUp = onUp
+        self.dropTarget = dropTarget
+        self.onDropTargets = onDropTargets
     }
 
     /// "/var/www/site" -> [("/", "/"), ("var", "/var"), ("www", "/var/www"), ("site", "/var/www/site")]
@@ -189,6 +205,7 @@ public struct PathBar: View {
             .background(Tokens.Colors.surface)
         }
         .coordinateSpace(name: Self.space)
+        .onPreferenceChange(DropTargetFramesKey.self) { frames in onDropTargets(frames) }
     }
 
     private var paneDrag: some Gesture {
@@ -219,8 +236,13 @@ public struct PathBar: View {
             }
             ForEach(Array(segs.enumerated().dropFirst(firstShown)), id: \.offset) { index, seg in
                 if index > firstShown { chevron }
-                Crumb(title: title(of: seg), isCurrent: index == segs.count - 1) { onNavigate(seg.path) }
-                    .accessibilityLabel("Go to \(title(of: seg))")
+                Crumb(title: title(of: seg), isCurrent: index == segs.count - 1, isDropTarget: dropTarget == seg.path) {
+                    onNavigate(seg.path)
+                }
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: DropTargetFramesKey.self, value: [seg.path: g.frame(in: .named(Self.space))])
+                })
+                .accessibilityLabel("Go to \(title(of: seg))")
             }
         }
     }
@@ -271,10 +293,11 @@ public struct PathBar: View {
 }
 
 /// One folder in the path bar: the whole padded box is clickable, not just the letters, and it lights up
-/// under the pointer so it's clear what a click will do in a narrow pane.
+/// under the pointer so it's clear what a click will do in a narrow pane, or where dropped files would go.
 private struct Crumb: View {
     let title: String
     let isCurrent: Bool
+    var isDropTarget = false
     let action: () -> Void
     // Explicit State instead of the @State macro: the Command Line Tools ship no SwiftUI macro plugins.
     private let hovered = State(initialValue: false)
@@ -287,8 +310,10 @@ private struct Crumb: View {
                 .lineLimit(1)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 3)
-                .background(hovered.wrappedValue ? Tokens.Colors.selectionInactive.opacity(0.7) : .clear,
+                .background(isDropTarget ? Tokens.Colors.accent.opacity(0.3)
+                                : hovered.wrappedValue ? Tokens.Colors.selectionInactive.opacity(0.7) : .clear,
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.sm))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.sm).strokeBorder(isDropTarget ? Tokens.Colors.accent : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

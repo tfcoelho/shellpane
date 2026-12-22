@@ -620,20 +620,29 @@ extension PaneViewController {
     /// What a drop into `target` (a folder in this pane's place) would do: move within one filesystem
     /// (copy with ⌥), copy across, nothing onto where the items already are.
     func dropOperation(_ info: NSDraggingInfo, into target: String) -> NSDragOperation {
+        dropOperation(info, into: location.with(path: target))
+    }
+
+    /// The same for any place, such as another tab's folder, which may be on another server.
+    func dropOperation(_ info: NSDraggingInfo, into dest: Location) -> NSDragOperation {
+        let target = dest.path
         if let (source, dragged) = sourcePane(info) {
-            // Dropping onto the folder it came from, or a folder onto itself, does nothing.
-            if dragged.allSatisfy({ RemotePath.parent($0.path) == target }) && source.location.ops.identity == location.ops.identity { return [] }
-            if dragged.contains(where: { $0.path == target }) { return [] }
-            let sameFS = source.location.ops.identity == location.ops.identity
+            let sameFS = source.location.ops.identity == dest.ops.identity
+            // Dropping onto the folder it came from, or a folder onto itself (or into itself), does nothing.
+            if sameFS && dragged.allSatisfy({ RemotePath.parent($0.path) == target }) { return [] }
+            if sameFS && dragged.contains(where: { target == $0.path || target.hasPrefix($0.path + "/") }) { return [] }
             return sameFS && !NSEvent.modifierFlags.contains(.option) ? .move : .copy
         }
         return info.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
     }
 
     func performDrop(_ info: NSDraggingInfo, into target: String) -> Bool {
-        let dest = location.with(path: target)
+        performDrop(info, into: location.with(path: target))
+    }
+
+    func performDrop(_ info: NSDraggingInfo, into dest: Location) -> Bool {
         if let (source, dragged) = sourcePane(info), !dragged.isEmpty {
-            let sameFS = source.location.ops.identity == location.ops.identity
+            let sameFS = source.location.ops.identity == dest.ops.identity
             let mode: TransferBatch.Mode = sameFS && !NSEvent.modifierFlags.contains(.option) ? .move : .copy
             startTransfer(mode, dragged, from: source.location, into: dest)
             return true

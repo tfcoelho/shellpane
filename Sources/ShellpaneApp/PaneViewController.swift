@@ -311,8 +311,11 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         columns.zoom = zoom
     }
     private let scrollView = NSScrollView()
-    private let pathHost = NSHostingView(rootView: AnyView(EmptyView()))
-    private let tabHost = NSHostingView(rootView: AnyView(EmptyView()))
+    private let pathHost = DropHostingView(rootView: AnyView(EmptyView()))
+    private let tabHost = DropHostingView(rootView: AnyView(EmptyView()))
+    /// The folder in the path bar, or the tab, that files are being dragged over.
+    private var pathDropTarget: String? { didSet { if pathDropTarget != oldValue { refreshChrome() } } }
+    private var tabDropTarget: Int? { didSet { if tabDropTarget != oldValue { refreshTabs() } } }
     /// The quick filter (⌥⌘F or "/"): only names containing the text are shown. With ⌘F the same field finds
     /// names in this folder and every folder below it.
     let filterField = NSSearchField()
@@ -501,6 +504,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         pathField.delegate = self
         pathField.placeholderString = "Type a path: /var/www, ~/logs, .."
         pathField.setAccessibilityLabel("Go to path")
+        configureBarDrops()
         startHost.isHidden = true
         startHost.onFocus = { [weak self] in self.map { $0.delegate?.paneDidBecomeActive($0) } }
         for v in [tabHost, pathHost, scrollView, columns.browser, icons.scrollView, statusHost, overlayHost, startHost, activeMarker, filterField, pathField] as [NSView] {
@@ -627,6 +631,33 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         configureMenu()
         tableView.onFocus = { [weak self] in self.map { $0.delegate?.paneDidBecomeActive($0) } }
         self.columns.browser.onActivate = { [weak self] in self.map { $0.delegate?.paneDidBecomeActive($0) } }
+    }
+
+    /// Files dropped on a folder in the path bar go into it (the quick way to move something up a level),
+    /// and files dropped on a tab go into that tab's folder.
+    private func configureBarDrops() {
+        for host in [pathHost, tabHost] { host.registerForDraggedTypes([.shellpaneEntries, .fileURL]) }
+        pathHost.validate = { [weak self] info, path in
+            guard let self, self.tag == nil, !self.showsStart else { return [] }
+            return self.dropOperation(info, into: path)
+        }
+        pathHost.accept = { [weak self] info, path in self?.performDrop(info, into: path) ?? false }
+        pathHost.onTarget = { [weak self] path in self?.pathDropTarget = path }
+        tabHost.validate = { [weak self] info, id in
+            guard let self, let dest = self.tabLocation(id) else { return [] }
+            return self.dropOperation(info, into: dest)
+        }
+        tabHost.accept = { [weak self] info, id in
+            guard let self, let dest = self.tabLocation(id) else { return false }
+            return self.performDrop(info, into: dest)
+        }
+        tabHost.onTarget = { [weak self] id in self?.tabDropTarget = id.flatMap { Int($0.dropFirst(4)) } }
+    }
+
+    /// "tab:2" → where that tab is.
+    private func tabLocation(_ id: String) -> Location? {
+        guard let i = Int(id.dropFirst(4)), tabs.indices.contains(i) else { return nil }
+        return i == currentTab ? location : tabs[i].location
     }
 
     // MARK: - Navigation
@@ -936,7 +967,9 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
                                             onDrag: { [weak self] i, phase in
                                                 guard let self else { return }
                                                 self.delegate?.paneDragged(self, tab: i, phase: phase)
-                                            }))
+                                            },
+                                            dropTarget: tabDropTarget,
+                                            onDropTargets: { [weak self] frames in self?.tabHost.targets = frames }))
     }
 
     static func same(_ a: Location, _ b: Location) -> Bool {
@@ -1204,7 +1237,9 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
                 guard let self else { return }
                 self.delegate?.paneDidBecomeActive(self)
                 self.goUp()
-            }))
+            },
+            dropTarget: pathDropTarget,
+            onDropTargets: { [weak self] frames in self?.pathHost.targets = frames }))
 
         let selected = selectedEntries
         let leading: String
