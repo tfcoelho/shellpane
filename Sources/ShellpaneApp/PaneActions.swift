@@ -327,6 +327,7 @@ extension PaneViewController: NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if menu === tableView.headerView?.menu { buildColumnsMenu(menu); return }
         let row = viewMode == .list ? tableView.clickedRow : -1
         if row >= 0, !tableView.selectedRowIndexes.contains(row) {
             tableView.selectRowIndexes([row], byExtendingSelection: false)  // right-click selects, like Finder
@@ -380,6 +381,26 @@ extension PaneViewController: NSMenuDelegate {
         }
         menu.addItem(.separator())
         add("Reload", #selector(menuReload), "r", .command)
+    }
+
+    /// The list header's right-click menu: which columns to show. Name always shows.
+    private func buildColumnsMenu(_ menu: NSMenu) {
+        for column in tableView.tableColumns where column.identifier.rawValue != "name" {
+            let item = NSMenuItem(title: column.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = column.identifier.rawValue
+            item.state = column.isHidden ? .off : .on
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func toggleColumn(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let column = tableView.tableColumn(withIdentifier: .init(id)) else { return }
+        column.isHidden.toggle()
+        var hidden = Self.hiddenColumns
+        if column.isHidden { hidden.insert(id) } else { hidden.remove(id) }
+        Self.hiddenColumns = hidden
     }
 
     @objc private func menuCopyToOther() { delegate?.paneRequestsCopyToOtherPane(self) }

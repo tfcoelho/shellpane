@@ -282,7 +282,13 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     /// The list's column widths at normal size.
-    private static let columnWidths: [String: CGFloat] = ["name": 220, "size": 72, "date": 128, "kind": 100]
+    private static let columnWidths: [String: CGFloat] = ["name": 220, "size": 72, "date": 128, "permissions": 96, "kind": 100]
+
+    /// Columns turned off with the header's right-click menu. Shared: the last choice is where new panes start.
+    static var hiddenColumns: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "ShellpaneHiddenColumns") ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: "ShellpaneHiddenColumns") }
+    }
 
     func zoomIn() { stepZoom(+1) }
     func zoomOut() { stepZoom(-1) }
@@ -454,7 +460,8 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         configureTable()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
+        // Columns that don't fit a narrow pane are a scroll away, as in Finder, instead of cut off for good.
+        scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
         scrollView.backgroundColor = Tokens.NSColors.bg
@@ -569,11 +576,14 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             ("name", "Name", "name"),
             ("size", "Size", "size"),
             ("date", "Date Modified", "date"),
+            ("permissions", "Permissions", "permissions"),
             ("kind", "Kind", "kind"),
         ]
+        let hidden = Self.hiddenColumns
         for (id, title, key) in columns {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
+            c.isHidden = hidden.contains(id)
             c.width = ((Self.columnWidths[id] ?? 100) * (id == "name" ? 1 : zoom)).rounded()
             c.minWidth = id == "name" ? 120 : 50
             c.sortDescriptorPrototype = NSSortDescriptor(key: key, ascending: true)
@@ -581,6 +591,9 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             tableView.addTableColumn(c)
         }
         tableView.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]
+        let headerMenu = NSMenu()
+        headerMenu.delegate = self
+        tableView.headerView?.menu = headerMenu
         tableView.style = .fullWidth
         tableView.rowHeight = (Tokens.Size.rowMedium * zoom).rounded()
         icons.zoom = zoom
@@ -1249,6 +1262,9 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             case "date":
                 let (x, y) = (a.attributes.modificationTime ?? 0, b.attributes.modificationTime ?? 0)
                 ordered = x == y ? a.name.localizedStandardCompare(b.name) == .orderedAscending : x < y
+            case "permissions":
+                let (x, y) = ((a.attributes.permissions ?? 0) & 0o7777, (b.attributes.permissions ?? 0) & 0o7777)
+                ordered = x == y ? a.name.localizedStandardCompare(b.name) == .orderedAscending : x < y
             case "kind":
                 let (x, y) = search.map { s in (s.relative[a.path] ?? "", s.relative[b.path] ?? "") } ?? (Self.kind(of: a), Self.kind(of: b))
                 ordered = x == y ? a.name.localizedStandardCompare(b.name) == .orderedAscending : x.localizedStandardCompare(y) == .orderedAscending
@@ -1405,6 +1421,17 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         setExpanded(sender.state == .on, row: row)
     }
 
+    /// As `ls -l` shows it: "drwxr-xr-x", with l for a link and - for a file.
+    static func permissions(of entry: FileEntry) -> String {
+        let bits = entry.attributes.permissionString
+        guard !bits.isEmpty else { return "" }
+        switch entry.attributes.fileType {
+        case .directory: return "d" + bits
+        case .symlink: return "l" + bits
+        default: return "-" + bits
+        }
+    }
+
     static func kind(of entry: FileEntry) -> String {
         if entry.attributes.fileType == .symlink { return entry.isDirectory ? "Folder link" : "Link" }
         if entry.isDirectory { return "Folder" }
@@ -1496,6 +1523,10 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
                 ByteCountFormatter.string(fromByteCount: Int64(entry.attributes.size ?? 0), countStyle: .file)
         case "date":
             cell.textField?.stringValue = entry.attributes.modificationDate.map { Self.dateFormatter.string(from: $0) } ?? ""
+        case "permissions":
+            cell.textField?.font = .monospacedSystemFont(ofSize: ((NSFont.systemFontSize - 1) * zoom).rounded(), weight: .regular)
+            cell.textField?.stringValue = Self.permissions(of: entry)
+            cell.toolTip = entry.attributes.permissions.map { "Mode " + String($0 & 0o7777, radix: 8) }
         default:
             cell.textField?.stringValue = searchFolder(of: entry) ?? Self.kind(of: entry)
         }
