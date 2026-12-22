@@ -141,6 +141,7 @@ public class SidebarAndQueueTests
     [AvaloniaFact]
     public async Task AFailedCopySaysWhyAndRetries()
     {
+        if (!OperatingSystem.IsWindows()) return;  // only Windows refuses to move a file that's open
         string from = Folder("ok.txt", "locked.txt"), to = Ui.TempDir();
         var app = AppServices.CreateInMemory();
         var w = new MainWindow(app) { Width = 1200, Height = 800 };
