@@ -31,7 +31,8 @@ enum Shortcuts {
             ]),
             Section(title: "Going places", rows: [
                 ("⌘↑", "Enclosing folder"),
-                ("⌘[  ⌘]", "Back, forward"),
+                ("⌘[  ⌘]", "Back, forward (also the mouse's side buttons, a swipe)"),
+                ("⌫", commander ? "Enclosing folder (Back with Commander keys off)" : "Back (enclosing folder with Commander keys on)"),
                 ("→  ←", "Show or hide a folder's contents in place"),
                 ("⌘L  or ⇧⌘G", "Type a path"),
                 ("⌘F", "Find in this folder and every folder below"),

@@ -38,6 +38,7 @@ protocol PaneDelegate: AnyObject {
 final class PaneTableView: NSTableView {
     var onOpen: () -> Void = {}
     var onUp: () -> Void = {}
+    var onBackKey: () -> Void = {}
     var onCopy: () -> Void = {}
     var onMove: () -> Void = {}
     var onRename: () -> Void = {}
@@ -84,6 +85,7 @@ final class PaneTableView: NSTableView {
         case 126 where mods == .command: onUp()       // ⌘↑
         case 36 where mods.isEmpty, 76 where mods.isEmpty: onRename()  // Return / Enter
         case 51 where mods == .command: onDelete()    // ⌘⌫
+        case 51 where mods.isEmpty: onBackKey()       // ⌫: back, or up with Commander keys
         case 96: onCopy()                             // F5
         case 97: onMove()                             // F6
         case 99: onQuickLook()                        // F3
@@ -618,6 +620,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         tableView.setAccessibilityLabel("Files")
         tableView.onOpen = { [weak self] in self?.openSelected() }
         tableView.onUp = { [weak self] in self?.goUp() }
+        tableView.onBackKey = { [weak self] in self?.backKey() }
         tableView.onEditPath = { [weak self] in self?.beginEditingPath() }
         tableView.onExpand = { [weak self] row in self?.setExpanded(true, row: row) }
         tableView.onCollapse = { [weak self] row in self?.collapseOrGoToParent(row: row) }
@@ -989,6 +992,26 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         navigate(to: previous, recordHistory: false)
     }
 
+    /// ⌫ on its own: Back, as Backspace is in File Explorer; with Commander keys, the enclosing folder, as in
+    /// Total Commander.
+    func backKey() {
+        if PaneTableView.commanderKeys { goUp() } else { goBack() }
+    }
+
+    /// The mouse's back and forward buttons, anywhere in the pane.
+    override func otherMouseDown(with event: NSEvent) {
+        switch event.buttonNumber {
+        case 3: delegate?.paneDidBecomeActive(self); goBack()
+        case 4: delegate?.paneDidBecomeActive(self); goForward()
+        default: super.otherMouseDown(with: event)
+        }
+    }
+
+    /// A swipe on the trackpad (Swipe between pages): right goes back, left goes forward, as in Safari.
+    override func swipe(with event: NSEvent) {
+        if event.deltaX > 0 { goBack() } else if event.deltaX < 0 { goForward() } else { super.swipe(with: event) }
+    }
+
     @objc func goForward() {
         guard let next = forwardStack.popLast() else { NSSound.beep(); return }
         backStack.append(location)
@@ -1044,6 +1067,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         case 98 where mods.isEmpty: newFolder(nil)                                 // F7
         case 44 where mods.isEmpty && PaneTableView.commanderKeys: showFilter()    // "/"
         case 37 where mods == .command: beginEditingPath()                         // ⌘L
+        case 51 where mods.isEmpty: backKey()                                      // ⌫
         default: return false
         }
         return true
