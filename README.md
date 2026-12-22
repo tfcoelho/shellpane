@@ -33,7 +33,8 @@ https://github.com/user-attachments/assets/ffaac46b-b1fd-42e7-ad3a-ff965989ada8
 - **Arrange it your way.** One window, up to six panes. Split with ⌘\ or ⇧⌘\, or drag a pane by its path bar to any
   edge, like VS Code. Transfer dims the app and leaves lit the panes that can take the files: click one or press its number.
 - **Keyboard first.** Space marks files, F5 copies to the other pane, F6 moves, F4 edits on the server, `/`
-  filters, → and ← open folders in place, ⌘L types a path, ⌘+ and ⌘- make files bigger or smaller.
+  filters, ⌘F finds names in the folder and every folder below it (on a server too, with `*` and `?`), → and ←
+  open folders in place, ⌘L types a path, ⌘+ and ⌘- make files bigger or smaller.
 - **Errors you can act on.** ssh's own words, plus a button that copies the same login as `ssh -v`.
 - **Safe by default.** A changed host key is a hard stop. Passwords live in your Keychain.
 - **And the rest:** tabs, list, icon and column views, a transfer queue you can pause, folder sync with a

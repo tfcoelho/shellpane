@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func exportServers(_ sender: Any?) { main?.exportServers(sender) }
     @objc func importServers(_ sender: Any?) { main?.importServers(sender) }
     @objc func toggleFilter(_ sender: Any?) { main?.toggleFilter(sender) }
+    @objc func find(_ sender: Any?) { main?.activePane?.startFind() }
 
     private var settingsWindow: NSWindow?
     @objc func showSettings(_ sender: Any?) {
@@ -181,6 +182,8 @@ enum MainMenu {
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Find in This Folder and Below…", #selector(AppDelegate.find(_:)), "f"),
         ])
         submenu("View", [
             item("as List", #selector(AppDelegate.viewAsList(_:)), "1"),
@@ -317,6 +320,14 @@ enum Snapshot {
                 pane.navigate(to: .local(path))
             }
             if value("--paths") != nil { try? await Task.sleep(for: .milliseconds(400)) }
+            // --find TEXT: ⌘F in the first pane, for TEXT in its folder and below
+            if let query = value("--find"), let first = controller.panes.first {
+                controller.paneDidBecomeActive(first)
+                first.startFind()
+                first.filterField.stringValue = query
+                first.runFind(query)
+                try? await Task.sleep(for: .milliseconds(800))
+            }
             if let name = value("--select-first"), let first = controller.panes.first, let i = first.entries.firstIndex(where: { $0.name == name }) {
                 first.tableView.selectRowIndexes([i], byExtendingSelection: false)
                 controller.window?.makeFirstResponder(first.tableView)

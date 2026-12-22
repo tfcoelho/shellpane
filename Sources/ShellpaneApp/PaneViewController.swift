@@ -255,6 +255,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     private(set) var expanded: [String: [FileEntry]] = [:]
     var showHidden = false {
         didSet {
+            if let query = search?.query { restartFind(query); return }
             applyFilterAndSort()
             if viewMode == .columns { columns.show(location, showHidden: showHidden); columns.refresh() }
         }
@@ -303,8 +304,30 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     private let scrollView = NSScrollView()
     private let pathHost = NSHostingView(rootView: AnyView(EmptyView()))
     private let tabHost = NSHostingView(rootView: AnyView(EmptyView()))
-    /// The quick filter (⌥⌘F or "/"): only names containing the text are shown.
+    /// The quick filter (⌥⌘F or "/"): only names containing the text are shown. With ⌘F the same field finds
+    /// names in this folder and every folder below it.
     let filterField = NSSearchField()
+    /// True while the field above the list is Find (⌘F), not the quick filter.
+    private(set) var fieldFinds = false
+    private var findDelay: Task<Void, Never>?
+
+    /// ⌘F: what's being looked for, and how far it got. Its matches are the rows instead of the folder's items.
+    @MainActor final class Search {
+        let query: String
+        var task: Task<Void, Never>?
+        var running = true
+        var found = 0
+        var folders = 0
+        var progress = ""
+        var lastProgress = Date.distantPast
+        var truncated = false
+        var unreadable = 0
+        var refreshPending = false
+        /// Where each match is, relative to the pane's folder ("" for the folder itself).
+        var relative: [String: String] = [:]
+        init(query: String) { self.query = query }
+    }
+    private(set) var search: Search?
     /// Typing a path (click the path bar's empty part, ⌘L, ⇧⌘G): a field laid over the path bar.
     let pathField = NSTextField()
     /// Starts after the Up button (and the host chip on a server), so they stay in view while typing.
@@ -601,6 +624,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             forwardStack.removeAll()
         }
         location = newLocation
+        stopFind()
         if !filterText.isEmpty || !filterField.isHidden {
             filterText = ""
             filterField.stringValue = ""
@@ -621,16 +645,19 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     // MARK: - Quick filter
 
     @objc func toggleFilter() {
-        if filterField.isHidden { showFilter() } else { clearFilter() }
+        if filterField.isHidden || fieldFinds { showFilter() } else { clearFilter() }
     }
 
     func showFilter() {
+        if fieldFinds { endFind() }
+        filterField.placeholderString = "Filter by name"
         filterField.isHidden = false
         filterHeight?.isActive = false
         view.window?.makeFirstResponder(filterField)
     }
 
     func clearFilter() {
+        if fieldFinds { endFind(); return }
         filterField.stringValue = ""
         filterText = ""
         filterField.isHidden = true
@@ -645,7 +672,158 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         if !entries.isEmpty, tableView.selectedRowIndexes.isEmpty { tableView.selectRowIndexes([0], byExtendingSelection: false) }
     }
 
-    @objc private func filterChanged() { setFilter(filterField.stringValue) }
+    @objc private func filterChanged() {
+        if fieldFinds { scheduleFind() } else { setFilter(filterField.stringValue) }
+    }
+
+    // MARK: - Find (⌘F)
+
+    /// Opens the field above the list as Find: names in this folder and every folder below it.
+    func startFind() {
+        guard !showsStart, tag == nil else { NSSound.beep(); return }
+        if viewMode == .columns { viewMode = .list }
+        if !fieldFinds {
+            if !filterText.isEmpty { filterText = ""; applyFilterAndSort() }
+            filterField.stringValue = search?.query ?? ""
+            fieldFinds = true
+        }
+        let folder = (location.path as NSString).lastPathComponent
+        filterField.placeholderString = "Find in “\(folder.isEmpty ? "/" : folder)” and below · * and ? work"
+        filterField.isHidden = false
+        filterHeight?.isActive = false
+        view.window?.makeFirstResponder(filterField)
+        filterField.currentEditor()?.selectAll(nil)
+    }
+
+    /// Searches a moment after typing stops, so each letter doesn't start a walk of the whole tree.
+    private func scheduleFind() {
+        findDelay?.cancel()
+        let text = filterField.stringValue
+        findDelay = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            self?.runFind(text)
+        }
+    }
+
+    /// Starts looking for `text` (unless that's already what's shown). Empty text goes back to the folder.
+    func runFind(_ text: String) {
+        findDelay?.cancel()
+        let query = text.trimmingCharacters(in: .whitespaces)
+        guard query != search?.query else { return }
+        guard !query.isEmpty else {
+            if search != nil { stopFind(); reload() }
+            return
+        }
+        restartFind(query)
+    }
+
+    private func restartFind(_ query: String) {
+        stopFind(keepField: true)
+        let s = Search(query: query)
+        search = s
+        loadTask?.cancel()
+        isLoading = false
+        allEntries = []
+        expanded = [:]
+        updateColumnTitles()
+        applyFilterAndSort()
+        showOverlay(nil)
+        let ops = location.ops, root = location.path
+        let options = SearchOptions(query: query, includeHidden: showHidden)
+        let found: @Sendable ([SearchHit]) async -> Void = { [weak self] hits in await self?.addHits(hits, to: s) }
+        let progress: @Sendable (String) async -> Void = { [weak self] folder in await self?.searchProgress(folder, s) }
+        s.task = Task { @MainActor [weak self] in
+            do {
+                let summary = try await FileSearch.run(ops: ops, root: root, options: options, found: found, progress: progress)
+                s.found = summary.found
+                s.folders = summary.foldersSearched
+                s.truncated = summary.truncated
+                s.unreadable = summary.unreadable.count
+                s.running = false
+                guard let self, self.search === s else { return }
+                self.applyFilterAndSort()
+                if self.entries.isEmpty { self.showOverlay(.noMatches(query)) }
+            } catch {
+                s.running = false
+                guard let self, self.search === s, !(error is CancellationError) else { return }
+                if self.entries.isEmpty { self.showOverlay(.error(error)) } else { self.flash("The search stopped: \(error.localizedDescription)") }
+            }
+            self?.refreshChrome()
+        }
+        refreshChrome()
+    }
+
+    private func addHits(_ hits: [SearchHit], to s: Search) {
+        guard search === s else { return }
+        for h in hits { s.relative[h.entry.path] = h.relativeFolder }
+        s.found += hits.count
+        allEntries += hits.map(\.entry)
+        // Matches can arrive from many folders a second: the list catches up a few times a second.
+        guard !s.refreshPending else { return }
+        s.refreshPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            s.refreshPending = false
+            guard let self, self.search === s else { return }
+            self.applyFilterAndSort()
+            if self.tableView.selectedRowIndexes.isEmpty, !self.entries.isEmpty,
+               self.view.window?.firstResponder !== self.filterField.currentEditor() {
+                self.tableView.selectRowIndexes([0], byExtendingSelection: false)
+            }
+        }
+    }
+
+    private func searchProgress(_ folder: String, _ s: Search) {
+        s.progress = folder
+        guard search === s, Date().timeIntervalSince(s.lastProgress) > 0.15 else { return }
+        s.lastProgress = Date()
+        refreshChrome()
+    }
+
+    /// Cancels a search and forgets it; the caller shows the folder again if it needs to.
+    private func stopFind(keepField: Bool = false) {
+        findDelay?.cancel()
+        search?.task?.cancel()
+        guard search != nil || (fieldFinds && !keepField) else { return }
+        search = nil
+        if !keepField {
+            fieldFinds = false
+            filterField.placeholderString = "Filter by name"
+        }
+        updateColumnTitles()
+    }
+
+    /// Esc in the field, or the quick filter taking its place: back to the folder's own items.
+    func endFind() {
+        let had = search != nil
+        stopFind()
+        filterField.stringValue = ""
+        filterField.isHidden = true
+        filterHeight?.isActive = true
+        if had { reload() }
+        view.window?.makeFirstResponder(viewMode == .icons ? icons.collection : tableView)
+    }
+
+    /// While finding, the Kind column says which folder each match is in, and moves next to the name so it
+    /// stays in view in a narrow pane. Afterwards it goes back to the end.
+    private func updateColumnTitles() {
+        let id = NSUserInterfaceItemIdentifier("kind")
+        guard let column = tableView.tableColumn(withIdentifier: id) else { return }
+        column.title = search == nil ? "Kind" : "Folder"
+        let at = tableView.column(withIdentifier: id)
+        let wanted = search == nil ? tableView.numberOfColumns - 1 : 1
+        if at >= 0, at != wanted { tableView.moveColumn(at, toColumn: wanted) }
+        tableView.headerView?.needsDisplay = true
+    }
+
+    /// The folder a match is in, as the Folder column shows it.
+    func searchFolder(of entry: FileEntry) -> String? {
+        guard let s = search, let rel = s.relative[entry.path] else { return nil }
+        if !rel.isEmpty { return rel }
+        let here = (location.path as NSString).lastPathComponent
+        return here.isEmpty ? "/" : here
+    }
 
     // MARK: - Tabs
 
@@ -791,6 +969,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     var pendingSelection: String?
 
     func reload() {
+        if let query = search?.query { restartFind(query); return }
         loadTask?.cancel()
         isLoading = true
         let loc = location
@@ -889,7 +1068,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     // MARK: - Overlay states
 
     enum Overlay {
-        case loading, empty, busy(String), error(Error)
+        case loading, empty, busy(String), error(Error), noMatches(String)
     }
 
     func showOverlay(_ overlay: Overlay?) {
@@ -910,6 +1089,9 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
                 ProgressView().controlSize(.small)
                 Text(message).foregroundStyle(Tokens.Colors.textMuted)
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Tokens.Colors.bg))
+        case let .noMatches(query):
+            view = AnyView(EmptyState(symbol: "magnifyingglass", title: "Nothing found",
+                                      message: "No names with “\(query)” in this folder or the folders in it."))
         case .empty:
             view = AnyView(EmptyState(symbol: "folder", title: "This folder is empty",
                                       message: isRemote ? "Drag files here, or copy them from the other pane with F5." : "Nothing in here yet."))
@@ -990,6 +1172,14 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             leading = flashMessage
         } else if isLoading {
             leading = "Loading…"
+        } else if let s = search, selected.count <= 1 {
+            if s.running {
+                leading = "Searching… \(s.found.formatted()) found" + (s.progress.isEmpty ? "" : " · in \(s.progress)")
+            } else {
+                leading = "\(s.found.formatted()) found in \(s.folders.formatted()) folder\(s.folders == 1 ? "" : "s")"
+                    + (s.truncated ? " · stopped there, narrow the search" : "")
+                    + (s.unreadable > 0 ? " · \(s.unreadable) couldn't be read" : "")
+            }
         } else if !filterText.isEmpty && selected.count <= 1 {
             leading = "Showing \(entries.count.formatted()) of \((showHidden ? allEntries.count : allEntries.filter { !$0.isHidden }.count).formatted()) · filter “\(filterText)”"
         } else if selected.isEmpty {
@@ -1006,7 +1196,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         } else {
             trailing = ""
         }
-        statusHost.rootView = AnyView(StatusBar(leading: leading, trailing: trailing, busy: isLoading || busyMessage != nil))
+        statusHost.rootView = AnyView(StatusBar(leading: leading, trailing: trailing, busy: isLoading || busyMessage != nil || search?.running == true))
         if isActive { view.window?.title = windowTitle }
     }
 
@@ -1055,7 +1245,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
                 let (x, y) = (a.attributes.modificationTime ?? 0, b.attributes.modificationTime ?? 0)
                 ordered = x == y ? a.name.localizedStandardCompare(b.name) == .orderedAscending : x < y
             case "kind":
-                let (x, y) = (Self.kind(of: a), Self.kind(of: b))
+                let (x, y) = search.map { s in (s.relative[a.path] ?? "", s.relative[b.path] ?? "") } ?? (Self.kind(of: a), Self.kind(of: b))
                 ordered = x == y ? a.name.localizedStandardCompare(b.name) == .orderedAscending : x.localizedStandardCompare(y) == .orderedAscending
             default:
                 ordered = a.name.localizedStandardCompare(b.name) == .orderedAscending
@@ -1069,6 +1259,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
     /// Lists everything with a Finder tag, as Finder does when you click it. Back returns to the folder.
     func showTag(_ t: FinderTag) {
         endEditingPath()
+        if fieldFinds { stopFind(); filterField.stringValue = ""; filterField.isHidden = true; filterHeight?.isActive = true }
         backStack.append(location)
         forwardStack.removeAll()
         if viewMode == .columns { viewMode = .list }
@@ -1170,7 +1361,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
 
     /// Shows or hides a folder's contents under it in the list (the disclosure triangle, → and ←).
     func setExpanded(_ open: Bool, row: Int) {
-        guard viewMode == .list, row >= 0, row < entries.count else { return }
+        guard viewMode == .list, search == nil, row >= 0, row < entries.count else { return }
         let entry = entries[row]
         guard entry.isDirectory else { return }
         if !open {
@@ -1287,7 +1478,8 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
             cell.textField?.stringValue = entry.name
             let depth = row < depths.count ? depths[row] : 0
             cell.indent?.constant = Tokens.Space.s2 + CGFloat(depth) * Self.indentStep
-            cell.disclosure?.isHidden = !entry.isDirectory || viewMode != .list
+            cell.disclosure?.isHidden = !entry.isDirectory || viewMode != .list || search != nil
+            cell.toolTip = search == nil ? nil : entry.path
             cell.disclosure?.state = expanded[entry.path] != nil ? .on : .off
             cell.disclosure?.setAccessibilityLabel(expanded[entry.path] != nil ? "Hide contents of \(entry.name)" : "Show contents of \(entry.name)")
             cell.imageView?.image = Self.fileIcon(for: entry, size: side)
@@ -1300,7 +1492,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         case "date":
             cell.textField?.stringValue = entry.attributes.modificationDate.map { Self.dateFormatter.string(from: $0) } ?? ""
         default:
-            cell.textField?.stringValue = Self.kind(of: entry)
+            cell.textField?.stringValue = searchFolder(of: entry) ?? Self.kind(of: entry)
         }
         return cell
     }
@@ -1403,7 +1595,9 @@ extension PaneViewController: NSSearchFieldDelegate {
             clearFilter()
             return true
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
+            if fieldFinds { runFind(filterField.stringValue) }
             view.window?.makeFirstResponder(viewMode == .icons ? icons.collection : tableView)
+            if tableView.selectedRowIndexes.isEmpty, !entries.isEmpty { tableView.selectRowIndexes([0], byExtendingSelection: false) }
             return true
         default:
             return false
