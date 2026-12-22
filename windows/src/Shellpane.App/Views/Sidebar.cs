@@ -40,8 +40,14 @@ public sealed class Sidebar : UserControl
         var scroll = new ScrollViewer { Content = _stack, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Content = scroll;
         this.Res(BackgroundProperty, "SpSurface");
+        // While the app opens, Windows is already being asked: usually it has answered by now.
+        var asked = Warmup.Sidebar;
+        if (asked is { IsCompletedSuccessfully: true }) _facts = asked.Result;
         Refresh();
-        RefreshSharesAndDrives();
+        if (asked == null) RefreshSharesAndDrives();
+        else if (!asked.IsCompletedSuccessfully) Probe(asked);
+        DetachedFromVisualTree += (_, _) => _closed = true;
+        AttachedToVisualTree += (_, _) => _closed = false;
         host.App.SavedItemsChanged += Refresh;
         host.App.Connections.Changed += Refresh;
     }
@@ -73,7 +79,7 @@ public sealed class Sidebar : UserControl
     }
 
     Button Row(string label, string icon, string? colour, Func<bool, Task>? open, string? tip = null, bool connected = false,
-               ContextMenu? menu = null, double indent = 0, string? iconKey = null, Avalonia.Media.Imaging.Bitmap? image = null)
+               Func<ContextMenu>? menu = null, double indent = 0, string? iconKey = null, Avalonia.Media.Imaging.Bitmap? image = null)
     {
         var content = new DockPanel();
         Control glyph;
@@ -105,8 +111,16 @@ public sealed class Sidebar : UserControl
             BorderThickness = new Thickness(0),
             Padding = new Thickness(8 + indent, 4, 6, 4),
             Focusable = false,
-            ContextMenu = menu,
         };
+        // Made when it's asked for: most rows' menus are never opened.
+        if (menu != null)
+        {
+            b.ContextRequested += (_, e) =>
+            {
+                menu().Open(b);
+                e.Handled = true;
+            };
+        }
         if (tip != null) ToolTip.SetTip(b, tip);
         if (open != null)
         {
@@ -140,17 +154,7 @@ public sealed class Sidebar : UserControl
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Row("Home", Icons.Home, null, n => _host.OpenLocalAsync(home, n), home, image: null);
-        var downloads = Path.Combine(home, "Downloads");
-        var quick = new List<(string Name, string Path, string Icon)>
-        {
-            ("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Icons.Desktop),
-            ("Downloads", downloads, Icons.Download),
-            ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Icons.Document),
-            ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Icons.Pictures),
-            ("Music", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), Icons.Music),
-            ("Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), Icons.Videos),
-        };
-        var existing = quick.Where(q => !string.IsNullOrEmpty(q.Path) && Directory.Exists(q.Path)).ToList();
+        var existing = SidebarFacts.QuickAccess().Where(q => !_facts.MissingFolders.Contains(q.Path)).ToList();
         if (existing.Count > 0)
         {
             Header("Quick access");
@@ -158,7 +162,7 @@ public sealed class Sidebar : UserControl
             {
                 var p = path;
                 Row(name, icon, null, n => _host.OpenLocalAsync(p, n), p, image: ShellIcons.ForLocal(p, true),
-                    menu: Menu(("Open", () => _ = _host.OpenLocalAsync(p)), ("Open in New Tab", () => _ = _host.OpenLocalAsync(p, true))));
+                    menu: () => Menu(("Open", () => _ = _host.OpenLocalAsync(p)), ("Open in New Tab", () => _ = _host.OpenLocalAsync(p, true))));
             }
         }
     }
@@ -178,7 +182,7 @@ public sealed class Sidebar : UserControl
                 {
                     var letter = d.Name.TrimEnd('\\');
                     var kind = d.DriveType == DriveType.Removable ? "USB Drive" : d.DriveType == DriveType.CDRom ? "DVD Drive" : "Local Disk";
-                    label = _driveLabels.TryGetValue(d.Name, out var named) ? named : $"{kind} ({letter})";
+                    label = _facts.DriveLabels.TryGetValue(d.Name, out var named) ? named : $"{kind} ({letter})";
                 }
                 catch { label = d.Name; }
                 var root = d.Name;
@@ -188,10 +192,8 @@ public sealed class Sidebar : UserControl
         else Row("/", Icons.Drive, null, n => _host.OpenLocalAsync("/", n), indent: 14);
     }
 
-    IReadOnlyList<NetworkShare> _shares = [];
-
-    Dictionary<string, string> _driveLabels = new();
-    bool _probing, _probeAgain;
+    SidebarFacts _facts = SidebarFacts.Unknown;
+    bool _probing, _probeAgain, _closed;
 
     /// <summary>The shares as Windows has them now. The window calls it when it comes to the front.</summary>
     public void RefreshShares() => RefreshSharesAndDrives();
@@ -203,34 +205,20 @@ public sealed class Sidebar : UserControl
     public void RefreshSharesAndDrives()
     {
         if (_probing) { _probeAgain = true; return; }
-        _probing = true;
         var shares = App.Shares;
-        Task.Run(() =>
-        {
-            IReadOnlyList<NetworkShare> found;
-            try { found = shares.List(); } catch { found = []; }
-            var labels = new Dictionary<string, string>();
-            if (OperatingSystem.IsWindows())
-            {
-                foreach (var d in DriveInfo.GetDrives())
-                {
-                    try
-                    {
-                        if (d.DriveType != DriveType.Network && d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel))
-                            labels[d.Name] = $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})";
-                    }
-                    catch { }
-                }
-            }
-            return (found, labels);
-        }).ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        Probe(Task.Run(() => SidebarFacts.Ask(shares)));
+    }
+
+    void Probe(Task<SidebarFacts> asked)
+    {
+        _probing = true;
+        asked.ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             _probing = false;
-            if (VisualRoot == null) return;  // the window has closed meanwhile
-            var (found, labels) = t.IsCompletedSuccessfully ? t.Result : ((IReadOnlyList<NetworkShare>)[], new Dictionary<string, string>());
-            var changed = !found.SequenceEqual(_shares) || labels.Count != _driveLabels.Count || labels.Any(kv => !_driveLabels.TryGetValue(kv.Key, out var v) || v != kv.Value);
-            _shares = found;
-            _driveLabels = labels;
+            if (_closed) return;  // the window has closed meanwhile
+            var facts = t.IsCompletedSuccessfully ? t.Result : SidebarFacts.Unknown;
+            var changed = !facts.SameAs(_facts);
+            _facts = facts;
             if (changed) Refresh();
             if (_probeAgain) { _probeAgain = false; RefreshSharesAndDrives(); }
         }));
@@ -239,11 +227,11 @@ public sealed class Sidebar : UserControl
     void Shares()
     {
         // Drawn from the last background check (RefreshSharesAndDrives).
-        if (_shares.Count == 0 && !OperatingSystem.IsWindows()) return;
+        if (_facts.Shares.Count == 0 && !OperatingSystem.IsWindows()) return;
         var add = Icons.Button(Icons.Plus, "Map a network drive", () => _ = _host.MapShareAsync(), 12);
         add.Padding = new Thickness(4);
         Header("Network", add);
-        if (_shares.Count == 0)
+        if (_facts.Shares.Count == 0)
         {
             var hint = new TextBlock
             {
@@ -253,7 +241,7 @@ public sealed class Sidebar : UserControl
             _stack.Children.Add(hint);
             return;
         }
-        foreach (var share in _shares)
+        foreach (var share in _facts.Shares)
         {
             var sh = share;
             var tip = sh.RemotePath + (sh.IsConnected ? "" : " · not connected (click to reconnect)") + (sh.IsPersistent ? " · reconnects at sign-in" : "");
@@ -267,7 +255,7 @@ public sealed class Sidebar : UserControl
             items.Add(("-", null));
             items.Add((sh.IsConnected ? "Disconnect…" : "Forget…", () => _ = _host.DisconnectShareAsync(sh)));
             var row = Row(sh.Title, sh.IsSshfs ? Icons.Terminal : Icons.Share, null, n => _host.OpenShareAsync(sh, n), tip, sh.IsConnected,
-                          Menu(items.ToArray()), iconKey: sh.IsConnected ? "SpAccentText" : "SpTextMuted",
+                          () => Menu(items.ToArray()), iconKey: sh.IsConnected ? "SpAccentText" : "SpTextMuted",
                           image: ShellIcons.ForStock(sh.IsConnected ? ShellIcons.Stock.NetworkDrive : ShellIcons.Stock.NetworkDriveOffline));
             if (!sh.IsConnected) row.Opacity = 0.6;
         }
@@ -320,7 +308,7 @@ public sealed class Sidebar : UserControl
             var shell = b.Place is Place.Local && b.Icon == null ? ShellIcons.ForLocal(b.Path.Length == 0 ? "C:\\" : b.Path, true) : null;
             if (b.Place is Place.Local && b.Path.Length == 0) shell = ShellIcons.ForStock(ShellIcons.Stock.ThisPC);
             Row(b.Name, Icons.ForName(b.Icon, Icons.Folder), colour, n => _host.OpenBookmarkAsync(bookmark, n), where, image: shell,
-                menu: Menu(
+                menu: () => Menu(
                     ("Open in New Tab", () => _ = _host.OpenBookmarkAsync(bookmark, true)),
                     ("Rename…", () => _ = RenameBookmarkAsync(bookmark)),
                     ("-", null),
@@ -373,7 +361,7 @@ public sealed class Sidebar : UserControl
             var group = g;
             var members = favorites.Where(f => f.GroupId == g.Id).ToList();
             Row(g.Name, Icons.Folder, null, null, $"{members.Count} server{(members.Count == 1 ? "" : "s")}", iconKey: "SpTextMuted",
-                menu: Menu(("Rename Group…", () => _ = RenameGroupAsync(group)), ("Delete Group", () => _ = DeleteGroupAsync(group))));
+                menu: () => Menu(("Rename Group…", () => _ = RenameGroupAsync(group)), ("Delete Group", () => _ = DeleteGroupAsync(group))));
             foreach (var f in members) ServerRow(f, groups, 14);
         }
     }
@@ -396,7 +384,7 @@ public sealed class Sidebar : UserControl
         items.Add(("-", null));
         items.Add(("Delete…", () => _ = DeleteServerAsync(fav)));
         Row(f.Name, Icons.ForName(f.Icon, Icons.Server), f.Colour, n => _host.OpenFavoriteAsync(fav, null, n), f.Subtitle,
-            connected, Menu(items.ToArray()), indent);
+            connected, () => Menu(items.ToArray()), indent);
     }
 
     void MoveTo(Favorite f, string? group)
@@ -452,7 +440,7 @@ public sealed class Sidebar : UserControl
             appearances.TryGetValue(AppearanceKey.Host(h), out var look);
             var connected = App.Connections.IsConnected("adhoc:" + h + ":0");
             Row(h, Icons.ForName(look?.Icon, Icons.Server), look?.Colour, n => _host.OpenAliasAsync(alias, null, n), $"Host {h} in ~/.ssh/config", connected,
-                Menu(("Connect", () => _ = _host.OpenAliasAsync(alias)),
+                () => Menu(("Connect", () => _ = _host.OpenAliasAsync(alias)),
                      ("Connect in New Tab", () => _ = _host.OpenAliasAsync(alias, newTab: true)),
                      ("Save as Server…", () => _host.EditServer(null, alias))));
         }
@@ -473,7 +461,7 @@ public sealed class Sidebar : UserControl
         {
             var synclet = s;
             Row(s.Name, Icons.Sync, null, _ => { _host.OpenSynclet(synclet); return Task.CompletedTask; }, $"{s.LeftPath} ⇄ {s.RightPath}",
-                menu: Menu(("Open…", () => _host.OpenSynclet(synclet)),
+                menu: () => Menu(("Open…", () => _host.OpenSynclet(synclet)),
                            ("Delete", () => { App.Synclets.Delete(synclet.Id); App.NotifySavedItemsChanged(); })));
         }
     }

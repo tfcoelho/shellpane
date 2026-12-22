@@ -51,8 +51,8 @@ jobs:
         run: |
           $root = "windows/src"
           $broken = 0
-          # For comparison: the earlier build style (compressed, compiled at each launch).
-          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/before" -p:EnableCompressionInSingleFile=true -p:PublishReadyToRun=false | Out-Null
+          # For comparison: the earlier build style (everything in one exe).
+          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/before" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true | Out-Null
           $variants = [ordered]@{ "shipped" = "windows/dist/Shellpane"; "earlier build style" = "$env:RUNNER_TEMP/before" }
           foreach ($name in $variants.Keys) {
             $dir = $variants[$name]

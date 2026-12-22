@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Avalonia;
 using Avalonia.Media;
 using Shellpane.App.Services;
 using Shellpane.App.Theme;
@@ -11,10 +10,15 @@ namespace Shellpane.App.Views;
 /// <summary>One line in a pane's list.</summary>
 public sealed class FileRow : INotifyPropertyChanged
 {
-    static readonly Geometry FolderGeometry = StreamGeometry.Parse(Icons.Folder);
-    static readonly Geometry FileGeometry = StreamGeometry.Parse(Icons.File);
-    static readonly Geometry LinkGeometry = StreamGeometry.Parse(Icons.Link);
-    static readonly Geometry DriveGeometry = StreamGeometry.Parse(Icons.Drive);
+    /// <summary>The vector icons, only made where Windows has no icon to show.</summary>
+    static class Shapes
+    {
+        public static readonly Geometry Folder = StreamGeometry.Parse(Icons.Folder);
+        public static readonly Geometry File = StreamGeometry.Parse(Icons.File);
+        public static readonly Geometry Link = StreamGeometry.Parse(Icons.Link);
+        public static readonly Geometry Drive = StreamGeometry.Parse(Icons.Drive);
+    }
+
     bool _marked;
 
     public FileRow(FileEntry entry, bool isDrive = false, bool isRemote = false)
@@ -26,6 +30,7 @@ public sealed class FileRow : INotifyPropertyChanged
 
     public bool IsRemote { get; }
     Avalonia.Media.Imaging.Bitmap? _shellIcon;
+    string? _typeText;
     bool _shellIconLoaded;
 
     /// <summary>Windows' own icon for it, as File Explorer shows it (null where there is none: then the vector icon).</summary>
@@ -35,13 +40,14 @@ public sealed class FileRow : INotifyPropertyChanged
         {
             if (_shellIconLoaded) return _shellIcon;
             _shellIconLoaded = true;
-            _shellIcon = IsRemote ? ShellIcons.ForName(Name, IsDirectory) : ShellIcons.ForLocal(Entry.Path, IsDirectory || IsDrive);
+            _shellIcon = IsRemote ? ShellIcons.ForName(Name, IsDirectory)
+                : ShellIcons.ForLocalNow(Entry.Path, IsDirectory || IsDrive, own => { _shellIcon = own; Changed(); });
             return _shellIcon;
         }
     }
 
     /// <summary>File Explorer's Type column: Windows' name for the file type ("Text Document"), else ours.</summary>
-    public string TypeText => IsDrive ? Kind : (ShellIcons.TypeName(Name, IsDirectory) ?? Kind);
+    public string TypeText => _typeText ??= IsDrive ? Kind : (ShellIcons.TypeName(Name, IsDirectory) ?? Kind);
 
     public FileEntry Entry { get; }
     public bool IsDrive { get; }
@@ -51,7 +57,7 @@ public sealed class FileRow : INotifyPropertyChanged
     public bool IsDirectory => Entry.IsDirectory;
     public bool IsLink => Entry.Attributes.FileType == FileType.Symlink;
 
-    public Geometry IconGeometry => IsDrive ? DriveGeometry : IsDirectory ? FolderGeometry : IsLink ? LinkGeometry : FileGeometry;
+    public Geometry IconGeometry => IsDrive ? Shapes.Drive : IsDirectory ? Shapes.Folder : IsLink ? Shapes.Link : Shapes.File;
     public string IconBrushKey => IsDirectory || IsDrive ? "SpAccentText" : "SpTextMuted";
     public double RowOpacity => Entry.IsHidden ? 0.55 : 1.0;
 
@@ -98,13 +104,8 @@ public sealed class FileRow : INotifyPropertyChanged
             if (_marked == value) return;
             _marked = value;
             Changed();
-            Changed(nameof(NameWeight));
-            Changed(nameof(NameBrush));
         }
     }
-
-    public FontWeight NameWeight => _marked ? FontWeight.Bold : FontWeight.Normal;
-    public object NameBrush => _marked ? Palette.Brush("SpMarked") : AvaloniaProperty.UnsetValue;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -118,6 +119,7 @@ public sealed class NaturalComparer : IComparer<string>
     public int Compare(string? a, string? b)
     {
         if (a == null || b == null) return string.Compare(a, b, StringComparison.Ordinal);
+        var words = System.Globalization.CultureInfo.CurrentCulture.CompareInfo;
         int i = 0, j = 0;
         while (i < a.Length && j < b.Length)
         {
@@ -125,15 +127,18 @@ public sealed class NaturalComparer : IComparer<string>
             {
                 var si = i; while (i < a.Length && char.IsDigit(a[i])) i++;
                 var sj = j; while (j < b.Length && char.IsDigit(b[j])) j++;
-                var na = a[si..i].TrimStart('0');
-                var nb = b[sj..j].TrimStart('0');
+                var na = a.AsSpan(si, i - si).TrimStart('0');
+                var nb = b.AsSpan(sj, j - sj).TrimStart('0');
                 if (na.Length != nb.Length) return na.Length.CompareTo(nb.Length);
-                var c = string.CompareOrdinal(na, nb);
+                var c = na.SequenceCompareTo(nb);
                 if (c != 0) return c;
                 continue;
             }
-            var x = string.Compare(a[i].ToString(), b[j].ToString(), StringComparison.CurrentCultureIgnoreCase);
-            if (x != 0) return x;
+            if (a[i] != b[j])
+            {
+                var x = words.Compare(a.AsSpan(i, 1), b.AsSpan(j, 1), System.Globalization.CompareOptions.IgnoreCase);
+                if (x != 0) return x;
+            }
             i++; j++;
         }
         var rest = (a.Length - i).CompareTo(b.Length - j);
@@ -144,6 +149,10 @@ public sealed class NaturalComparer : IComparer<string>
 sealed class RowComparer(Func<FileRow, FileRow, int> compare) : System.Collections.IComparer
 {
     public int Compare(object? x, object? y) => x is FileRow a && y is FileRow b ? compare(a, b) : 0;
+
+    /// <summary>The order a folder is listed in, for entries that aren't rows yet (sorted in the background).</summary>
+    public static readonly Comparison<FileEntry> Listed = (a, b) =>
+        a.IsDirectory != b.IsDirectory ? (a.IsDirectory ? -1 : 1) : NaturalComparer.Instance.Compare(a.Name, b.Name);
 
     public static int FoldersFirst(FileRow a, FileRow b) => a.IsDirectory == b.IsDirectory ? 0 : a.IsDirectory ? -1 : 1;
 

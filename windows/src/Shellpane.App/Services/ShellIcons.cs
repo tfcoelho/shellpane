@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media.Imaging;
@@ -9,13 +10,101 @@ namespace Shellpane.App.Services;
 /// Windows' own icons and type names, the ones File Explorer shows: per file type ("Text Document"), per file where the file
 /// carries its own (programs, shortcuts), and for special folders, drives and network drives. Elsewhere (tests on Linux)
 /// everything is null and the app falls back to its vector icons.
+/// Asking Windows can be slow (it may load another program's icon handler, or read the file), so what a list needs is
+/// asked for on a background thread (Prepare), and the UI thread turns the pixels into bitmaps.
 /// </summary>
 public static class ShellIcons
 {
     public static bool Available { get; } = OperatingSystem.IsWindows();
 
     static readonly Dictionary<string, Bitmap?> IconCache = new(StringComparer.OrdinalIgnoreCase);
-    static readonly Dictionary<string, string?> TypeCache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly ConcurrentDictionary<string, string?> TypeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>An icon as Windows drew it, not yet a bitmap: those are made on the UI thread, once Avalonia is up.</summary>
+    sealed record Pixels(byte[] Bgra, int Width, int Height);
+
+    /// <summary>Icons read in the background and not shown yet.</summary>
+    static readonly ConcurrentDictionary<string, Pixels> Ready = new(StringComparer.OrdinalIgnoreCase);
+
+    // Windows' icon handlers expect a single-threaded COM thread, which the thread pool's aren't. Newest first: what was
+    // asked for last is what's on screen now.
+    static readonly Lazy<BlockingCollection<Action>> Asking = new(() =>
+    {
+        var work = new BlockingCollection<Action>(new ConcurrentStack<Action>());
+        var thread = new Thread(() =>
+        {
+            foreach (var ask in work.GetConsumingEnumerable()) { try { ask(); } catch { } }
+        }) { IsBackground = true, Name = "Windows icons" };
+        if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return work;
+    });
+
+    static Task Ask(Action work)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Asking.Value.Add(() => { try { work(); } finally { done.SetResult(); } });
+        return done.Task;
+    }
+
+    /// <summary>Reads the icons and type names a folder's list is about to show. Not for the UI thread, which would do it itself.</summary>
+    public static async Task PrepareAsync(IReadOnlyList<Shellpane.Core.Sftp.FileEntry> entries)
+    {
+        if (!Available) return;
+        var wanted = new Dictionary<string, (string Name, bool IsDirectory)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries)
+        {
+            var key = TypeKey(e.Name, e.IsDirectory);
+            if (!TypeCache.ContainsKey(key)) wanted.TryAdd(key, (e.Name, e.IsDirectory));
+        }
+        if (wanted.Count == 0) return;
+        var asked = Ask(() =>
+        {
+            foreach (var (key, (name, isDirectory)) in wanted)
+            {
+                Keep(key, () => LoadType(name, isDirectory));
+                TypeName(name, isDirectory);
+            }
+        });
+        // A handler that hangs mustn't hold up the list: it then shows without waiting for the icons.
+        await Task.WhenAny(asked, Task.Delay(400)).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads one place's own icon ahead of time (Desktop, a drive). Not for the UI thread.</summary>
+    public static Task PrepareLocal(string path, bool isDirectory) =>
+        !Available || IsNetwork(path) ? Task.CompletedTask :
+        Ask(() => Keep(HasOwnIcon(path, isDirectory) ? "path:" + path : TypeKey(Path.GetFileName(path), isDirectory),
+                       () => HasOwnIcon(path, isDirectory) ? Load(path, 0, false) : LoadType(Path.GetFileName(path), isDirectory)));
+
+    public static Task PrepareStock(Stock id) => Available ? Ask(() => Keep("stock:" + id, () => LoadStock(id))) : Task.CompletedTask;
+
+    static void Keep(string key, Func<Pixels?> load)
+    {
+        if (Ready.ContainsKey(key)) return;
+        lock (IconCache) if (IconCache.ContainsKey(key)) return;
+        // One that couldn't be read isn't remembered: the UI thread asks again when it's needed.
+        if (load() is { } pixels) Ready[key] = pixels;
+    }
+
+    /// <summary>
+    /// The icon to show for a file now, and, when the file has an icon of its own that hasn't been read yet (a program,
+    /// a shortcut), a call to <paramref name="later"/> on the UI thread once it has.
+    /// </summary>
+    public static Bitmap? ForLocalNow(string path, bool isDirectory, Action<Bitmap> later)
+    {
+        if (!Available) return null;
+        if (isDirectory || IsNetwork(path) || !HasOwnIcon(path, false)) return ForLocal(path, isDirectory);
+        var key = "path:" + path;
+        lock (IconCache) if (IconCache.TryGetValue(key, out var known)) return known ?? ForName(Path.GetFileName(path), false);
+        if (Ready.ContainsKey(key)) return ForLocal(path, false);
+        _ = Ask(() =>
+        {
+            Keep(key, () => Load(path, 0, false));
+            if (Ready.ContainsKey(key))
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (ForLocal(path, false) is { } icon) later(icon); });
+        });
+        return ForName(Path.GetFileName(path), false);
+    }
 
     /// <summary>Files whose icon is inside the file itself, so each one is looked up on its own.</summary>
     static readonly HashSet<string> OwnIcon = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".lnk", ".ico", ".url", ".cpl", ".msc", ".scr", ".appref-ms" };
@@ -38,31 +127,33 @@ public static class ShellIcons
             var isRoot = trimmed.Length <= 2 || (trimmed.StartsWith(@"\\") && trimmed.Count(c => c == '\\') <= 3);
             return isDirectory && isRoot ? ForStock(Stock.NetworkDrive) : ForName(Path.GetFileName(trimmed), isDirectory);
         }
-        // Folders with their own look (Desktop, Documents, Downloads, a drive's root) and self-iconed files: by path.
-        var byPath = isDirectory ? IsSpecialFolder(path) : OwnIcon.Contains(Extension(path));
-        if (byPath) return Cached("path:" + path, () => Load(path, 0, false));
+        if (HasOwnIcon(path, isDirectory)) return Cached("path:" + path, () => Load(path, 0, false));
         return ForName(Path.GetFileName(path), isDirectory);
     }
+
+    /// <summary>Folders with their own look (Desktop, Documents, Downloads, a drive's root) and self-iconed files: by path.</summary>
+    static bool HasOwnIcon(string path, bool isDirectory) => isDirectory ? IsSpecialFolder(path) : OwnIcon.Contains(Extension(path));
+
+    static string TypeKey(string name, bool isDirectory) => isDirectory ? "dir:" : "ext:" + Extension(name);
 
     /// <summary>The icon for a name by its type alone: server files, and ordinary local files.</summary>
     public static Bitmap? ForName(string name, bool isDirectory)
     {
         if (!Available) return null;
-        if (isDirectory) return Cached("dir:", () => Load("folder", FILE_ATTRIBUTE_DIRECTORY, true));
-        var ext = Extension(name);
-        // A program on a server isn't this PC's program: show the generic program icon, not a lookup of a file that isn't here.
-        return Cached("ext:" + ext, () => Load(ext.Length == 0 ? "file" : "file" + ext, FILE_ATTRIBUTE_NORMAL, true));
+        return Cached(TypeKey(name, isDirectory), () => LoadType(name, isDirectory));
     }
+
+    static Pixels? LoadType(string name, bool isDirectory) => isDirectory
+        ? Load("folder", FILE_ATTRIBUTE_DIRECTORY, true)
+        // A program on a server isn't this PC's program: show the generic program icon, not a lookup of a file that isn't here.
+        : Load("file" + Extension(name), FILE_ATTRIBUTE_NORMAL, true);
 
     /// <summary>"Text Document", "JPEG image", "File folder"…, in the language Windows is set to.</summary>
     public static string? TypeName(string name, bool isDirectory)
     {
         if (!Available) return null;
-        var key = isDirectory ? "dir:" : "ext:" + Extension(name);
-        lock (TypeCache)
-        {
-            if (TypeCache.TryGetValue(key, out var cached)) return cached;
-        }
+        var key = TypeKey(name, isDirectory);
+        if (TypeCache.TryGetValue(key, out var cached)) return cached;
         string? type = null;
         try
         {
@@ -73,7 +164,7 @@ public static class ShellIcons
             type = ok && !string.IsNullOrEmpty(info.szTypeName) ? info.szTypeName : null;
         }
         catch { }
-        lock (TypeCache) TypeCache[key] = type;
+        TypeCache[key] = type;
         return type;
     }
 
@@ -86,12 +177,28 @@ public static class ShellIcons
     public static Bitmap? ForStock(Stock id)
     {
         if (!Available) return null;
-        return Cached("stock:" + id, () =>
-        {
-            var info = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf<SHSTOCKICONINFO>() };
-            if (SHGetStockIconInfo((uint)id, SHGSI_ICON | SHGSI_LARGEICON, ref info) != 0 || info.hIcon == IntPtr.Zero) return null;
-            return ToBitmap(info.hIcon);
-        });
+        return Cached("stock:" + id, () => LoadStock(id));
+    }
+
+    /// <summary>
+    /// One lookup, finished before any other starts: when two threads make a process's first lookup at the same time,
+    /// Windows gives one of them no icon.
+    /// </summary>
+    static readonly Lazy<bool> ShellReady = new(() =>
+    {
+        var info = new SHFILEINFO();
+        if (SHGetFileInfo("folder", FILE_ATTRIBUTE_DIRECTORY, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES) == IntPtr.Zero)
+            return false;
+        if (info.hIcon != IntPtr.Zero) DestroyIcon(info.hIcon);
+        return true;
+    });
+
+    static Pixels? LoadStock(Stock id)
+    {
+        _ = ShellReady.Value;
+        var info = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf<SHSTOCKICONINFO>() };
+        if (SHGetStockIconInfo((uint)id, SHGSI_ICON | SHGSI_LARGEICON, ref info) != 0 || info.hIcon == IntPtr.Zero) return null;
+        return ToPixels(info.hIcon);
     }
 
     static readonly Dictionary<char, (bool Network, DateTime At)> DriveKinds = new();
@@ -117,42 +224,56 @@ public static class ShellIcons
         var trimmed = Path.TrimEndingDirectorySeparator(path);
         if (trimmed.Length <= 3) return true;  // a drive: C:\
         if (path.StartsWith(@"\\") && path.TrimEnd('\\').Count(c => c == '\\') <= 3) return true;  // \\server\share
-        foreach (var f in new[]
-                 {
-                     Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.MyDocuments,
-                     Environment.SpecialFolder.MyPictures, Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyVideos,
-                 })
-        {
-            if (string.Equals(Environment.GetFolderPath(f), trimmed, StringComparison.OrdinalIgnoreCase)) return true;
-        }
-        return string.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), trimmed,
-                             StringComparison.OrdinalIgnoreCase);
+        return SpecialFolders.Value.Contains(trimmed);
     }
 
-    static Bitmap? Cached(string key, Func<Bitmap?> load)
+    static readonly Lazy<HashSet<string>> SpecialFolders = new(() =>
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            home, Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+        };
+    });
+
+    /// <summary>On the UI thread: the bitmap made before, or one from pixels read in the background, or else read now.</summary>
+    static Bitmap? Cached(string key, Func<Pixels?> load)
     {
         lock (IconCache)
         {
             if (IconCache.TryGetValue(key, out var b)) return b;
         }
         Bitmap? bitmap;
-        try { bitmap = load(); } catch { bitmap = null; }
+        try { bitmap = (Ready.TryRemove(key, out var pixels) ? pixels : load()) is { } p ? ToBitmap(p) : null; } catch { bitmap = null; }
         lock (IconCache) IconCache[key] = bitmap;
         return bitmap;
     }
 
     /// <summary>The 32-pixel icon: drawn at 16 it stays sharp on high-DPI screens.</summary>
-    static Bitmap? Load(string path, uint attributes, bool byAttributes)
+    static Pixels? Load(string path, uint attributes, bool byAttributes)
     {
+        _ = ShellReady.Value;
         var info = new SHFILEINFO();
         var flags = SHGFI_ICON | SHGFI_LARGEICON | (byAttributes ? SHGFI_USEFILEATTRIBUTES : 0);
         if (SHGetFileInfo(path, attributes, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), flags) == IntPtr.Zero || info.hIcon == IntPtr.Zero)
             return null;
-        return ToBitmap(info.hIcon);
+        return ToPixels(info.hIcon);
     }
 
-    /// <summary>Copies an HICON's pixels (with its alpha, or its mask for old icons) into an Avalonia bitmap, then frees it.</summary>
-    static Bitmap? ToBitmap(IntPtr hIcon)
+    static Bitmap ToBitmap(Pixels p)
+    {
+        var handle = GCHandle.Alloc(p.Bgra, GCHandleType.Pinned);
+        try
+        {
+            return new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Unpremul, handle.AddrOfPinnedObject(), new PixelSize(p.Width, p.Height), new Vector(96, 96), p.Width * 4);
+        }
+        finally { handle.Free(); }
+    }
+
+    /// <summary>Copies an HICON's pixels (with its alpha, or its mask for old icons), then frees it.</summary>
+    static Pixels? ToPixels(IntPtr hIcon)
     {
         if (!GetIconInfo(hIcon, out var info)) { DestroyIcon(hIcon); return null; }
         var dc = CreateCompatibleDC(IntPtr.Zero);
@@ -170,12 +291,7 @@ public static class ShellIcons
                 var mask = info.hbmMask != IntPtr.Zero ? ReadBits(dc, info.hbmMask, w, h) : null;
                 for (var i = 0; i < pixels.Length; i += 4) pixels[i + 3] = mask == null || mask[i] == 0 ? (byte)255 : (byte)0;
             }
-            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-            try
-            {
-                return new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Unpremul, handle.AddrOfPinnedObject(), new PixelSize(w, h), new Vector(96, 96), w * 4);
-            }
-            finally { handle.Free(); }
+            return new Pixels(pixels, w, h);
         }
         finally
         {

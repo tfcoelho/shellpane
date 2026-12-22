@@ -11,8 +11,10 @@ servers file exported on a Mac imports on Windows and the other way round.
 ## Download
 
 Every push to the `windows` branch builds a ready-to-run zip on a Windows machine:
-**Actions › Windows app › the latest run › Artifacts › Shellpane-windows-x64**. Unzip it anywhere and run
-`Shellpane.exe`. Nothing to install: the .NET runtime is inside the exe.
+**Actions › Windows app › the latest run › Artifacts › Shellpane-windows-x64**. Unzip the whole folder anywhere
+and run the `Shellpane.exe` in it (it needs the files beside it). Nothing to install: the .NET runtime is one of them.
+It isn't one big exe on purpose: antivirus reads an unsigned file whole before Windows may start it, which took 15 to
+20 seconds.
 
 Windows isn't familiar with the app yet, so SmartScreen may say "Windows protected your PC" the first time:
 click **More info › Run anyway**.

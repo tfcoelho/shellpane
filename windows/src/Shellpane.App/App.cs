@@ -35,7 +35,7 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var services = StartupTrace.Time("services (database, settings)", AppServices.Create);
+            var services = StartupTrace.Time("waited for services", Warmup.Services);
             var window = StartupTrace.Time("main window built", () => new MainWindow(services));
             window.Opened += (_, _) =>
             {
@@ -44,7 +44,12 @@ public sealed class App : Application
                 {
                     StartupTrace.Mark("first idle (on screen)");
                     StartupTrace.Ready();
-                    if (!StartupTrace.ExitWhenStarted) { StartupTrace.Save(); return; }
+                    Warmup.Done();
+                    if (!StartupTrace.ExitWhenStarted)
+                    {
+                        _ = Task.Run(() => { StartupTrace.Save(); services.Housekeeping(); });
+                        return;
+                    }
                     await Task.Delay(1500);
                     StartupTrace.Mark("1.5 s later");
                     StartupTrace.Save();

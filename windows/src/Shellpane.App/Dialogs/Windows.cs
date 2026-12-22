@@ -29,7 +29,7 @@ public sealed class SyncWindow : Window
     readonly CheckBox _deleteOrphans = new() { Content = "Delete items not in the source" };
     readonly TextBox _excludes = new() { Watermark = "*.log, node_modules, cache/*" };
     readonly NumericUpDown _offset = new() { Value = 0, Increment = 3600, FormatString = "0", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-    readonly ObservableCollection<SyncRow> _rows = [];
+    readonly Views.RowCollection<SyncRow> _rows = [];
     readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap };
     readonly ProgressBar _progress = new() { IsIndeterminate = true, IsVisible = false, Height = 4, MinHeight = 4 };
     readonly Button _compare = new() { Content = "Compare" };
@@ -87,7 +87,7 @@ public sealed class SyncWindow : Window
             {
                 var box = new CheckBox { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
                 box.Bind(ToggleButton.IsCheckedProperty, new Binding(nameof(SyncRow.Included)) { Mode = BindingMode.TwoWay });
-                box.IsCheckedChanged += (_, _) => UpdateSummary();
+                box.IsCheckedChanged += (_, _) => UpdateSummarySoon();
                 return box;
             }),
         });
@@ -163,23 +163,37 @@ public sealed class SyncWindow : Window
         _progress.IsVisible = true;
         _summary.Text = "Comparing…";
         var (lp, rp, o) = (_leftPath.Text ?? "", _rightPath.Text ?? "", Options());
+        var counted = new ProgressFeed<int>(n => _summary.Text = $"Compared {n} items…");
         try
         {
             var plan = await Task.Run(() => SyncEngine.CompareAsync(_left.Ops, lp, _right.Ops, rp, o,
-                n => Dispatcher.UIThread.Post(() => _summary.Text = $"Compared {n} items…"), cts.Token));
+                counted.Report, cts.Token));
+            counted.Stop();
             if (cts.IsCancellationRequested) return;
             _plan = plan;
-            foreach (var item in plan.Items.Where(i => i.Action != SyncAction.Same)) _rows.Add(new SyncRow(item));
+            _rows.ReplaceAll(plan.Items.Where(i => i.Action != SyncAction.Same).Select(i => new SyncRow(i)));
             UpdateSummary();
         }
         catch (Exception e) when (!cts.IsCancellationRequested)
         {
+            counted.Stop();
             _summary.Text = e.Message;
         }
         finally
         {
+            counted.Stop();
             _progress.IsVisible = false;
         }
+    }
+
+    bool _summaryQueued;
+
+    /// <summary>Checkboxes also change as rows scroll into view (cells are reused): one count for all of those together.</summary>
+    void UpdateSummarySoon()
+    {
+        if (_summaryQueued) return;
+        _summaryQueued = true;
+        Dispatcher.UIThread.Post(() => { _summaryQueued = false; UpdateSummary(); }, DispatcherPriority.Background);
     }
 
     void UpdateSummary()
@@ -204,8 +218,10 @@ public sealed class SyncWindow : Window
         _run.IsEnabled = _compare.IsEnabled = false;
         _progress.IsVisible = true;
         var (lp, rp, plan) = (_leftPath.Text ?? "", _rightPath.Text ?? "", _plan);
+        var step = new ProgressFeed<(int Done, int Total, string Current)>(s => _summary.Text = $"{s.Done} of {s.Total} · {s.Current}");
         var result = await Task.Run(() => SyncEngine.ExecuteAsync(plan, _left.Ops, lp, _right.Ops, rp, _app.ParallelTransfers,
-            (done, total, current) => Dispatcher.UIThread.Post(() => _summary.Text = $"{done} of {total} · {current}"), cts.Token));
+            (done, total, current) => step.Report((done, total, current)), cts.Token));
+        step.Stop();
         _progress.IsVisible = false;
         _compare.IsEnabled = true;
         var fav = (_right as Location.Remote)?.Session.FavoriteId ?? (_left as Location.Remote)?.Session.FavoriteId;

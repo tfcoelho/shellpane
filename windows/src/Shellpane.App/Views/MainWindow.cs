@@ -80,7 +80,12 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
 
         Opened += (_, _) => first.FocusList();
         // Drives mapped or dropped elsewhere (Explorer, net use, a VPN going away) show up when you come back.
-        Activated += (_, _) => _sidebar.RefreshShares();
+        var opening = true;
+        Activated += (_, _) =>
+        {
+            if (!opening) _sidebar.RefreshShares();  // the sidebar has only just asked
+            opening = false;
+        };
         AddHandler(KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, OnMouseBackForward, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
     }
@@ -402,7 +407,9 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
 
     void ReloadPanesShowing(TransferItem item)
     {
-        foreach (var p in _area.Panes.Values) _ = p.ReloadAsync();
+        // Only the panes looking at the side that changed: a finished upload doesn't make this PC's panes read their folders again.
+        foreach (var p in _area.Panes.Values)
+            if (item.Changed(p.Location)) _ = p.ReloadAsync();
     }
 
     void OnConnectionsChanged()

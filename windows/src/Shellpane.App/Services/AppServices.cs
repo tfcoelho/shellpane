@@ -22,8 +22,13 @@ public sealed class AppServices
         Connections = new ConnectionManager(this);
         Transfers = new TransferQueue(this);
         Editing = new RemoteEditing(this);
-        Log.Prune(Settings.Get("log_retention_days", 30));
         ApplyBandwidth();
+    }
+
+    /// <summary>Once the window is up, in the background: forgets activity older than you want kept.</summary>
+    public void Housekeeping()
+    {
+        try { Log.Prune(Settings.Get("log_retention_days", 30)); } catch { }  // tried again at the next launch
     }
 
     public static AppServices Create()

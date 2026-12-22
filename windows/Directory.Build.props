@@ -10,6 +10,9 @@
     <Product>Shellpane</Product>
     <!-- The commit a build machine built, so About can tell one download from another. -->
     <SourceRevisionId Condition="'$(GITHUB_SHA)' != ''">$(GITHUB_SHA)</SourceRevisionId>
+    <!-- Kept out of the version Windows shows for the .exe, so that file stays the same from build to build: antivirus
+         takes its time with an .exe it hasn't seen before (10 seconds or more), and then only has to once. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::UtcNow.ToString('d MMM yyyy, HH:mm')) UTC" />

@@ -13,9 +13,22 @@ namespace Shellpane.App.Services;
 public sealed class TransferItem : INotifyPropertyChanged
 {
     readonly CancellationTokenSource _cancel = new();
+    readonly TransferMode _mode;
+    readonly Location _from, _to;
 
-    public TransferItem(TransferBatch batch, string title, string destinationLabel)
+    /// <summary>Whether this copy or move changed files on that side: where it went to, and for a move also where it came from.</summary>
+    public bool Changed(Location side) => IsSame(side, _to) || (_mode == TransferMode.Move && IsSame(side, _from));
+
+    static bool IsSame(Location a, Location b) => (a, b) switch
     {
+        (Location.Local, Location.Local) => true,
+        (Location.Remote x, Location.Remote y) => x.Session.Key == y.Session.Key,
+        _ => false,
+    };
+
+    public TransferItem(TransferBatch batch, string title, string destinationLabel, TransferMode mode, Location from, Location to)
+    {
+        (_mode, _from, _to) = (mode, from, to);
         Batch = batch;
         Title = title;
         DestinationLabel = destinationLabel;
@@ -92,19 +105,21 @@ public sealed class TransferQueue
         var title = (mode == TransferMode.Copy ? "Copying " : "Moving ") +
                     (entries.Count == 1 ? $"“{entries[0].Name}”" : $"{entries.Count} items");
         TransferItem? item = null;
+        var progress = new ProgressFeed<BatchProgress>(p => item?.Update(p));
         var batch = new TransferBatch(mode, entries, from.Ops, to.Ops, destinationFolder,
             conflict => Dispatcher.UIThread.InvokeAsync(() => ConflictDialog.AskAsync(conflict, to.Ops)),
-            p => Dispatcher.UIThread.Post(() => item?.Update(p)),
+            progress.Report,
             _app.ParallelTransfers);
-        item = new TransferItem(batch, title, $"to {to.Ops.LastComponent(destinationFolder)} on {to.Title}");
+        item = new TransferItem(batch, title, $"to {to.Ops.LastComponent(destinationFolder)} on {to.Title}", mode, from, to);
         Items.Insert(0, item);
-        _ = RunAsync(item, mode, from, to, destinationFolder);
+        _ = RunAsync(item, progress, mode, from, to, destinationFolder);
         return item;
     }
 
-    async Task RunAsync(TransferItem item, TransferMode mode, Location from, Location to, string destinationFolder)
+    async Task RunAsync(TransferItem item, ProgressFeed<BatchProgress> progress, TransferMode mode, Location from, Location to, string destinationFolder)
     {
         await Task.Run(() => item.Batch.RunAsync(item.Token));
+        progress.Stop();
         var p = item.Batch.Snapshot;
         item.Update(p);
         var op = mode == TransferMode.Move ? LogOperation.Move

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -82,7 +81,7 @@ public sealed class PaneView : UserControl
     readonly IPaneHost _host;
     readonly List<PaneTab> _tabs = [];
     int _current;
-    readonly ObservableCollection<FileRow> _rows = [];
+    readonly RowCollection<FileRow> _rows = [];
     List<FileEntry> _all = [];
     CancellationTokenSource? _loading;
     string _typeAhead = "";
@@ -311,33 +310,7 @@ public sealed class PaneView : UserControl
             ItemsSource = _rows,
             Background = Brushes.Transparent,
         };
-        var nameTemplate = new FuncDataTemplate<FileRow>((_, _) =>
-        {
-            // Windows' own icon for the file, as in Explorer; the vector icon where Windows has none (or isn't there).
-            var image = new Image { Width = 16, Height = 16, Margin = new Thickness(6, 0, 6, 0), IsVisible = false };
-            RenderOptions.SetBitmapInterpolationMode(image, Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality);
-            var icon = new PathIcon { Width = 16, Height = 16, Margin = new Thickness(6, 0, 6, 0) };
-            icon.Bind(PathIcon.DataProperty, new Binding(nameof(FileRow.IconGeometry)));
-            icon.DataContextChanged += (_, _) =>
-            {
-                if (icon.DataContext is not FileRow r) return;
-                var shell = r.ShellIcon;
-                image.Source = shell;
-                image.IsVisible = shell != null;
-                icon.IsVisible = shell == null;
-                icon.Res(PathIcon.ForegroundProperty, r.IconBrushKey);  // a theme resource: follows light and dark mode
-            };
-            var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            text.Bind(TextBlock.TextProperty, new Binding(nameof(FileRow.Name)));
-            text.Bind(TextBlock.FontWeightProperty, new Binding(nameof(FileRow.NameWeight)));
-            text.Bind(TextBlock.ForegroundProperty, new Binding(nameof(FileRow.NameBrush)));
-            var panel = new StackPanel { Orientation = Orientation.Horizontal };
-            panel.Bind(OpacityProperty, new Binding(nameof(FileRow.RowOpacity)));
-            panel.Children.Add(image);
-            panel.Children.Add(icon);
-            panel.Children.Add(text);
-            return panel;
-        });
+        var nameTemplate = new FuncDataTemplate<FileRow>((_, _) => new NameCell());
         // Rename in place, as in Explorer: F2 (or a new folder) edits the name right in the list.
         var editTemplate = new FuncDataTemplate<FileRow>((_, _) =>
         {
@@ -358,13 +331,13 @@ public sealed class PaneView : UserControl
             Header = "Name", CellTemplate = nameTemplate, CellEditingTemplate = editTemplate, Width = new DataGridLength(1, DataGridLengthUnitType.Star),
             SortMemberPath = nameof(FileRow.Name), CustomSortComparer = RowComparer.ByName, MinWidth = 140, IsReadOnly = false,
         });
-        grid.Columns.Add(_folderColumn = TextColumn("Found in", nameof(FileRow.Folder), 130, RowComparer.ByFolder));
+        grid.Columns.Add(_folderColumn = TextColumn("Found in", nameof(FileRow.Folder), r => r.Folder, 130, RowComparer.ByFolder));
         _folderColumn.IsVisible = false;
         // Explorer's details view: Name, Date modified, Type, Size.
-        grid.Columns.Add(TextColumn("Date modified", nameof(FileRow.ModifiedText), 140, RowComparer.ByDate));
-        grid.Columns.Add(_kindColumn = TextColumn("Type", nameof(FileRow.TypeText), 130, RowComparer.ByKind));
-        grid.Columns.Add(TextColumn("Size", nameof(FileRow.SizeText), 90, RowComparer.BySize, right: true));
-        grid.Columns.Add(_permissionsColumn = TextColumn("Permissions", nameof(FileRow.Permissions), 96, null, mono: true));
+        grid.Columns.Add(TextColumn("Date modified", nameof(FileRow.ModifiedText), r => r.ModifiedText, 140, RowComparer.ByDate));
+        grid.Columns.Add(_kindColumn = TextColumn("Type", nameof(FileRow.TypeText), r => r.TypeText, 130, RowComparer.ByKind));
+        grid.Columns.Add(TextColumn("Size", nameof(FileRow.SizeText), r => r.SizeText, 90, RowComparer.BySize, right: true));
+        grid.Columns.Add(_permissionsColumn = TextColumn("Permissions", nameof(FileRow.Permissions), r => r.Permissions, 96, null, mono: true));
 
         grid.AddHandler(KeyDownEvent, OnGridKeyDown, RoutingStrategies.Tunnel);
         grid.BeginningEdit += OnBeginningEdit;
@@ -387,7 +360,7 @@ public sealed class PaneView : UserControl
         return grid;
     }
 
-    static DataGridTemplateColumn TextColumn(string header, string property, double width, System.Collections.IComparer? sort,
+    static DataGridTemplateColumn TextColumn(string header, string property, Func<FileRow, string> text, double width, System.Collections.IComparer? sort,
                                              bool right = false, bool mono = false)
     {
         var template = new FuncDataTemplate<FileRow>((_, _) =>
@@ -398,7 +371,7 @@ public sealed class PaneView : UserControl
                 TextAlignment = right ? TextAlignment.Right : TextAlignment.Left, TextTrimming = TextTrimming.CharacterEllipsis,
             };
             if (mono) t.FontFamily = Dialogs.Dialogs.Mono;
-            t.Bind(TextBlock.TextProperty, new Binding(property));
+            t.DataContextChanged += (_, _) => t.Text = t.DataContext is FileRow r ? text(r) : "";
             t.Res(TextBlock.ForegroundProperty, "SpTextMuted");
             return t;
         });
@@ -476,9 +449,20 @@ public sealed class PaneView : UserControl
         }
         try
         {
-            var entries = await Task.Run(() => tab.Location.Ops.ListAsync(tab.Path));
+            var renamed = false;
+            var entries = await ((_firstListed ? null : Warmup.Listing(tab.Location, tab.Path)) ?? Task.Run(async () =>
+            {
+                // All that can be done before the UI thread is needed: read, sort, and ask Windows for icons and type names.
+                var listed = await tab.Location.Ops.ListAsync(tab.Path);
+                if (cts.IsCancellationRequested) return listed;
+                if (!tab.Location.IsRemote) renamed = DriveNames.Learn(tab.Path);
+                listed.Sort(RowComparer.Listed);
+                await ShellIcons.PrepareAsync(listed);
+                return listed;
+            }));
             if (cts.IsCancellationRequested) return;
             _all = entries;
+            if (renamed) RenderCrumbs();  // the drive's name is known now
             HideOverlay();
             if (!_firstListed) StartupTrace.Mark($"pane listed {entries.Count} items in {tab.Path}");
             Fill(keep);
@@ -500,25 +484,37 @@ public sealed class PaneView : UserControl
         var filter = Tab.Filter;
         var isDrives = IsThisPCRoot;
         var order = _search != null ? RowComparer.ByFolder : RowComparer.ByName;
+        // Entries come sorted from the background, so usually there's nothing left to sort here.
         var rows = _all.Where(e => _search != null || showHidden || !e.IsHidden || isDrives)
                        .Where(e => filter.Length == 0 || e.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase))
                        .Select(e => MakeRow(e, isDrives))
-                       .OrderBy(r => r, Comparer<FileRow>.Create((a, b) => order.Compare(a, b)))
                        .ToList();
-        _rows.Clear();
-        foreach (var r in rows) _rows.Add(r);
-        if (keepSelected is { Count: > 0 })
+        for (var i = 1; i < rows.Count; i++)
         {
-            var again = _rows.Where(r => keepSelected.Contains(r.Name)).ToList();
-            if (again.Count > 0)
+            if (order.Compare(rows[i - 1], rows[i]) <= 0) continue;
+            rows = rows.OrderBy(r => r, Comparer<FileRow>.Create((a, b) => order.Compare(a, b))).ToList();
+            break;
+        }
+        _filling = true;  // one status update at the end, not one per row selected
+        try
+        {
+            _rows.ReplaceAll(rows);
+            if (keepSelected is { Count: > 0 })
             {
-                _grid.SelectedItems.Clear();
-                foreach (var r in again) _grid.SelectedItems.Add(r);
-                _grid.ScrollIntoView(again[0], null);
+                var again = _rows.Where(r => keepSelected.Contains(r.Name)).ToList();
+                if (again.Count > 0)
+                {
+                    _grid.SelectedItems.Clear();
+                    foreach (var r in again) _grid.SelectedItems.Add(r);
+                    _grid.ScrollIntoView(again[0], null);
+                }
             }
         }
+        finally { _filling = false; }
         UpdateStatus();
     }
+
+    bool _filling;
 
     FileRow MakeRow(FileEntry e, bool isDrive = false)
     {
@@ -757,7 +753,7 @@ public sealed class PaneView : UserControl
         if (OperatingSystem.IsWindows()) parts.Add(("This PC", ""));
         if (CurrentPath.Length == 0) return parts;
         var root = Path.GetPathRoot(CurrentPath) ?? "";
-        if (root.Length > 0) parts.Add((DriveTitle(root), root));
+        if (root.Length > 0) parts.Add((DriveNames.Title(root), root));
         var path = root;
         foreach (var segment in CurrentPath[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -765,20 +761,6 @@ public sealed class PaneView : UserControl
             parts.Add((segment, path));
         }
         return parts;
-    }
-
-    /// <summary>"Windows (C:)" or "Local Disk (C:)", as Explorer names a drive; "\\nas\media" for a share.</summary>
-    static string DriveTitle(string root)
-    {
-        var letter = root.TrimEnd('\\', '/');
-        if (!OperatingSystem.IsWindows() || letter.Length != 2) return letter.Length > 0 ? letter : root;
-        try
-        {
-            var d = new DriveInfo(root);
-            if (d.DriveType != DriveType.Network && d.IsReady && !string.IsNullOrEmpty(d.VolumeLabel)) return $"{d.VolumeLabel} ({letter})";
-            return d.DriveType == DriveType.Network ? $"Network Drive ({letter})" : $"Local Disk ({letter})";
-        }
-        catch { return letter; }
     }
 
     bool _crumbsToEnd;
@@ -829,6 +811,7 @@ public sealed class PaneView : UserControl
 
     void UpdateStatus()
     {
+        if (_filling) return;
         var count = _rows.Count;
         var selected = _grid.SelectedItems.Count;
         var marked = _rows.Where(r => r.IsMarked).ToList();

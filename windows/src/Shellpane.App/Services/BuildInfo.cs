@@ -11,10 +11,9 @@ public static class BuildInfo
     {
         var assembly = typeof(BuildInfo).Assembly;
         var version = assembly.GetName().Version?.ToString(3) ?? "?";
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-        var plus = informational.IndexOf('+');
-        var commit = plus >= 0 ? informational[(plus + 1)..] : "";
-        var date = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "BuildDate")?.Value;
+        var stamps = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToList();
+        var commit = stamps.FirstOrDefault(a => a.Key == "Commit")?.Value ?? "";
+        var date = stamps.FirstOrDefault(a => a.Key == "BuildDate")?.Value;
         var text = version;
         if (commit.Length > 0) text += $", build {commit[..Math.Min(7, commit.Length)]}";
         if (date != null) text += $" ({date})";

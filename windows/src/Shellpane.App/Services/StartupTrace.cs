@@ -25,34 +25,47 @@ public static class StartupTrace
     public static string? LogPath => File;
 
     /// <summary>How long the window took to be on screen and usable, once known.</summary>
-    public static TimeSpan? TimeToReady { get; private set; }
+    public static TimeSpan? TimeToReady => _ready is DateTime at ? at - ProcessStart.Value : null;
+    static DateTime? _ready;
 
     public static string Text
     {
-        get { lock (Lines) return string.Join(Environment.NewLine, Lines); }
+        get { return string.Join(Environment.NewLine, Written()); }
     }
 
     public static void Ready()
     {
-        TimeToReady = DateTime.Now - ProcessStart;
+        _ready = DateTime.UtcNow;
         Mark("ready");
     }
-    static readonly List<string> Lines = [];
-    static readonly DateTime ProcessStart = SafeStart();
+
+    // Only the moments are noted while the app opens; working out the rest (when Windows started the process, which
+    // build this is) waits until someone reads it.
+    static readonly List<(DateTime At, string What)> Lines = [];
+    static readonly Lazy<DateTime> ProcessStart = new(SafeStart);
+
+    static List<string> Written()
+    {
+        List<(DateTime At, string What)> lines;
+        lock (Lines) lines = [.. Lines];
+        var text = lines.Select(l => $"{(l.At - ProcessStart.Value).TotalMilliseconds,8:0} ms  {l.What}").ToList();
+        text.Insert(0, $"Shellpane {BuildInfo.Describe}");
+        return text;
+    }
 
     public static bool Enabled => File != null;
     public static bool ExitWhenStarted => Environment.GetEnvironmentVariable("SHELLPANE_EXIT_AFTER_START") == "1";
 
     static DateTime SafeStart()
     {
-        try { return Process.GetCurrentProcess().StartTime; } catch { return DateTime.Now; }
+        try { return Process.GetCurrentProcess().StartTime.ToUniversalTime(); } catch { return DateTime.UtcNow; }
     }
 
     public static void Mark(string what)
     {
         if (File == null) return;
-        var ms = (DateTime.Now - ProcessStart).TotalMilliseconds;
-        lock (Lines) Lines.Add($"{ms,8:0} ms  {what}");
+        var now = DateTime.UtcNow;
+        lock (Lines) Lines.Add((now, what));
     }
 
     /// <summary>Times one step: Mark at the end with how long it took.</summary>
@@ -73,7 +86,7 @@ public static class StartupTrace
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(File)!);
-            lock (Lines) System.IO.File.WriteAllLines(File, Lines);
+            System.IO.File.WriteAllLines(File, Written());
         }
         catch { }
     }
