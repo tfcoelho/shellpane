@@ -153,6 +153,10 @@ final class IconController: NSObject, NSCollectionViewDataSource, NSCollectionVi
         collection.dataSource = self
         collection.delegate = self
         collection.setAccessibilityLabel("Files as icons")
+        // Drag and drop as in the list: out to Finder or another pane, in onto a folder or the empty space.
+        collection.registerForDraggedTypes([.shellpaneEntries, .fileURL])
+        collection.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        collection.setDraggingSourceOperationMask(.copy, forLocal: false)
         scrollView.documentView = collection
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -185,5 +189,46 @@ final class IconController: NSObject, NSCollectionViewDataSource, NSCollectionVi
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { onSelectionChange() }
+
+    // MARK: Drag and drop
+
+    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool { true }
+
+    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        guard indexPath.item < entries.count else { return nil }
+        return collection.pane?.dragWriter(for: entries[indexPath.item])
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                        willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+        collection.pane?.draggedEntries = indexPaths.sorted().compactMap { $0.item < entries.count ? entries[$0.item] : nil }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                        endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+        collection.pane?.dragEnded(operation)
+    }
+
+    /// Onto a folder's icon: into that folder. Anywhere else: into the pane's folder.
+    private func dropFolder(_ indexPath: IndexPath?, _ operation: NSCollectionView.DropOperation) -> String? {
+        guard operation == .on, let i = indexPath?.item, i < entries.count, entries[i].isDirectory else { return nil }
+        return entries[i].path
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, validateDrop draggingInfo: NSDraggingInfo,
+                        proposedIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
+                        dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
+        guard let pane = collection.pane else { return [] }
+        let folder = dropFolder(proposedIndexPath.pointee as IndexPath, dropOperation.pointee)
+        if folder == nil && (pane.showsTag || pane.search != nil) { return [] }
+        if folder == nil { dropOperation.pointee = .before }   // no folder lit up: the whole pane takes it
+        return pane.dropOperation(draggingInfo, into: folder ?? pane.location.path)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, acceptDrop draggingInfo: NSDraggingInfo,
+                        indexPath: IndexPath, dropOperation: NSCollectionView.DropOperation) -> Bool {
+        guard let pane = collection.pane else { return false }
+        return pane.performDrop(draggingInfo, into: dropFolder(indexPath, dropOperation) ?? pane.location.path)
+    }
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { onSelectionChange() }
 }

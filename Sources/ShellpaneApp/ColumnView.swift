@@ -150,6 +150,11 @@ final class ColumnController: NSObject, NSBrowserDelegate {
         applyZoom()
         browser.columnResizingType = .userColumnResizing
         browser.setAccessibilityLabel("Folders and files in columns")
+        // Drag and drop as in the list: out to another pane (and Finder, for files on this Mac), in onto a
+        // folder or into a column's folder.
+        browser.registerForDraggedTypes([.shellpaneEntries, .fileURL])
+        browser.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        browser.setDraggingSourceOperationMask(.copy, forLocal: false)
     }
 
     func show(_ location: Location, showHidden: Bool) {
@@ -264,6 +269,46 @@ final class ColumnController: NSObject, NSBrowserDelegate {
         style.lineBreakMode = .byTruncatingMiddle
         line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
         return line
+    }
+
+    // MARK: Drag and drop
+
+    private func entries(atRows rows: IndexSet, inColumn column: Int) -> [FileEntry] {
+        rows.compactMap { browser.item(atRow: $0, inColumn: column) as? String }.compactMap { entries[$0] }
+    }
+
+    func browser(_ browser: NSBrowser, canDragRowsWith rowIndexes: IndexSet, inColumn column: Int, with event: NSEvent) -> Bool {
+        !entries(atRows: rowIndexes, inColumn: column).isEmpty
+    }
+
+    func browser(_ browser: NSBrowser, writeRowsWith rowIndexes: IndexSet, inColumn column: Int, to pasteboard: NSPasteboard) -> Bool {
+        self.browser.pane?.writeDrag(entries(atRows: rowIndexes, inColumn: column), to: pasteboard) ?? false
+    }
+
+    /// Onto a folder: into it. Between rows or below them: into the folder that column shows.
+    private func dropFolder(row: Int, column: Int, operation: NSBrowser.DropOperation) -> String {
+        if operation == .on, row >= 0, let path = browser.item(atRow: row, inColumn: column) as? String,
+           entries[path]?.isDirectory == true { return path }
+        return columnFolder(min(column, max(0, browser.lastColumn))) ?? root
+    }
+
+    func browser(_ browser: NSBrowser, validateDrop info: NSDraggingInfo, proposedRow row: UnsafeMutablePointer<Int>,
+                 column: UnsafeMutablePointer<Int>, dropOperation: UnsafeMutablePointer<NSBrowser.DropOperation>) -> NSDragOperation {
+        guard let pane = self.browser.pane else { return [] }
+        let target = dropFolder(row: row.pointee, column: column.pointee, operation: dropOperation.pointee)
+        if dropOperation.pointee == .on, target != browser.item(atRow: row.pointee, inColumn: column.pointee) as? String {
+            row.pointee = -1   // a file under the pointer: the column's folder takes it
+        }
+        return pane.dropOperation(info, into: target)
+    }
+
+    func browser(_ browser: NSBrowser, acceptDrop info: NSDraggingInfo, atRow row: Int, column: Int,
+                 dropOperation: NSBrowser.DropOperation) -> Bool {
+        guard let pane = self.browser.pane else { return false }
+        let target = dropFolder(row: row, column: column, operation: dropOperation)
+        let ok = pane.performDrop(info, into: target)
+        if ok { failed[target] = nil }
+        return ok
     }
 
     // MARK: Actions

@@ -457,8 +457,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, PaneDel
     }
 
     func folderChanged(_ folder: String, identity: String) {
-        for pane in panes where pane.location.ops.identity == identity && pane.location.path == folder {
-            pane.reload()
+        for pane in panes where pane.location.ops.identity == identity {
+            if pane.location.path == folder {
+                pane.reload()
+            } else if pane.viewMode == .columns, folder == pane.columns.root || folder.hasPrefix(pane.columns.root + "/") {
+                pane.columns.refresh()   // the folder is one of the columns, not the pane's own
+            }
         }
     }
 
@@ -812,7 +816,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, PaneDel
     /// Closes the transfer popover (the demo recording captures only the window).
     func hideActivity() { activityPopover.close() }
 
-    @objc func reloadActive(_ sender: Any?) { activePane?.reload() }
+    @objc func reloadActive(_ sender: Any?) {
+        activePane?.reload()
+        if activePane?.viewMode == .columns { activePane?.columns.refresh() }
+    }
 
     @objc func goUp(_ sender: Any?) { activePane?.goUp() }
 

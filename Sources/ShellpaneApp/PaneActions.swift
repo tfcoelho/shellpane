@@ -482,7 +482,10 @@ extension PaneViewController: NSMenuDelegate {
     @objc private func menuPasteMoving() { pasteFromClipboard(move: true) }
     @objc private func menuRename() { renameSelected() }
     @objc private func menuDelete() { deleteSelected() }
-    @objc private func menuReload() { reload() }
+    @objc private func menuReload() {
+        reload()
+        if viewMode == .columns { columns.refresh() }
+    }
 }
 
 // MARK: - Drag and drop
@@ -563,9 +566,9 @@ extension PaneViewController {
         try? JSONSerialization.data(withJSONObject: ["pane": paneID.uuidString, "paths": paths])
     }
 
-    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        guard row < entries.count else { return nil }
-        let entry = entries[row]
+    /// What a dragged item puts on the pasteboard, in any view: on this Mac the file itself; from a server a
+    /// promise Finder can ask for. Both carry Shellpane's own payload for drops on another pane.
+    func dragWriter(for entry: FileEntry) -> NSPasteboardWriting {
         switch location {
         case .local:
             let item = NSPasteboardItem()
@@ -583,24 +586,27 @@ extension PaneViewController {
         }
     }
 
-    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
-                   willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
-        draggedEntries = rowIndexes.compactMap { $0 < entries.count ? entries[$0] : nil }
+    /// For views that write the drag pasteboard themselves (columns): no promise there, so files on a server
+    /// can go to another pane but not to Finder.
+    func writeDrag(_ entries: [FileEntry], to pasteboard: NSPasteboard) -> Bool {
+        guard !entries.isEmpty else { return false }
+        draggedEntries = entries
+        pasteboard.clearContents()
+        let items: [NSPasteboardItem] = entries.enumerated().map { i, entry in
+            let item = NSPasteboardItem()
+            if case .local = location { item.setString(URL(fileURLWithPath: entry.path).absoluteString, forType: .fileURL) }
+            if i == 0 { item.setData(payload(entries.map(\.path)) ?? Data(), forType: .shellpaneEntries) }
+            return item
+        }
+        return pasteboard.writeObjects(items)
     }
 
-    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
-                   endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    func dragEnded(_ operation: NSDragOperation) {
         // Keep promise delegates alive a little longer: Finder may still be writing.
         let keep = promiseDelegates
         promiseDelegates = []
         DispatchQueue.main.asyncAfter(deadline: .now() + 600) { _ = keep }
         if operation == .move, !draggedEntries.isEmpty { reload() }
-    }
-
-    /// Drop target folder: the folder row under the pointer, or this pane's folder.
-    private func dropFolder(_ info: NSDraggingInfo, row: Int, operation: NSTableView.DropOperation) -> String? {
-        if operation == .on, row >= 0, row < entries.count, entries[row].isDirectory { return entries[row].path }
-        return nil
     }
 
     private func sourcePane(_ info: NSDraggingInfo) -> (PaneViewController, [FileEntry])? {
@@ -611,12 +617,9 @@ extension PaneViewController {
         return (pane, pane.draggedEntries)
     }
 
-    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
-                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
-        let folder = dropFolder(info, row: row, operation: dropOperation)
-        if folder == nil && showsTag { return [] }   // a tag view has no folder: only onto a folder row in it
-        if folder == nil { tableView.setDropRow(-1, dropOperation: .on) }  // whole pane = this folder
-        let target = folder ?? location.path
+    /// What a drop into `target` (a folder in this pane's place) would do: move within one filesystem
+    /// (copy with ⌥), copy across, nothing onto where the items already are.
+    func dropOperation(_ info: NSDraggingInfo, into target: String) -> NSDragOperation {
         if let (source, dragged) = sourcePane(info) {
             // Dropping onto the folder it came from, or a folder onto itself, does nothing.
             if dragged.allSatisfy({ RemotePath.parent($0.path) == target }) && source.location.ops.identity == location.ops.identity { return [] }
@@ -627,19 +630,54 @@ extension PaneViewController {
         return info.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
     }
 
-    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
-                   dropOperation: NSTableView.DropOperation) -> Bool {
-        let target = location.with(path: dropFolder(info, row: row, operation: dropOperation) ?? location.path)
+    func performDrop(_ info: NSDraggingInfo, into target: String) -> Bool {
+        let dest = location.with(path: target)
         if let (source, dragged) = sourcePane(info), !dragged.isEmpty {
             let sameFS = source.location.ops.identity == location.ops.identity
             let mode: TransferBatch.Mode = sameFS && !NSEvent.modifierFlags.contains(.option) ? .move : .copy
-            startTransfer(mode, dragged, from: source.location, into: target)
+            startTransfer(mode, dragged, from: source.location, into: dest)
             return true
         }
         if let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            startTransfer(.copy, Self.localEntries(urls), from: .local("/"), into: target)
+            startTransfer(.copy, Self.localEntries(urls), from: .local("/"), into: dest)
             return true
         }
         return false
+    }
+
+    // MARK: List
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard row < entries.count else { return nil }
+        return dragWriter(for: entries[row])
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        draggedEntries = rowIndexes.compactMap { $0 < entries.count ? entries[$0] : nil }
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragEnded(operation)
+    }
+
+    /// Drop target folder: the folder row under the pointer, or this pane's folder.
+    private func dropFolder(row: Int, operation: NSTableView.DropOperation) -> String? {
+        if operation == .on, row >= 0, row < entries.count, entries[row].isDirectory { return entries[row].path }
+        return nil
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        let folder = dropFolder(row: row, operation: dropOperation)
+        if folder == nil && (showsTag || search != nil) { return [] }   // no one folder here: only onto a folder row
+        if folder == nil { tableView.setDropRow(-1, dropOperation: .on) }  // whole pane = this folder
+        return self.dropOperation(info, into: folder ?? location.path)
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        performDrop(info, into: dropFolder(row: row, operation: dropOperation) ?? location.path)
     }
 }
