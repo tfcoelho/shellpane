@@ -1,0 +1,152 @@
+name: Windows app
+
+# Builds and tests the Windows version (windows/), and attaches a ready-to-run zip to each run:
+# Actions › this workflow › a run › Artifacts › Shellpane-windows-x64.
+on:
+  push:
+    branches: [windows]
+    paths: ["windows/**", "db/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", "db/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AVALONIA_TELEMETRY_OPTOUT: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  test-linux:
+    name: Tests (Linux, against a real sshd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: OpenSSH server for the end-to-end tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server openssh-sftp-server
+          sudo mkdir -p /run/sshd
+      - name: Test
+        run: dotnet test windows/Shellpane.Windows.sln --logger "console;verbosity=normal"
+
+  build-windows:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build Shellpane-windows-x64.zip
+        shell: pwsh
+        run: ./windows/build.ps1
+      - name: Startup time and crash check (the real Shellpane.exe, launched three times)
+        shell: pwsh
+        run: |
+          $root = "windows/src"
+          $broken = 0
+          # For comparison: the earlier build style (everything in one exe).
+          dotnet publish "$root/Shellpane.App" -c Release -r win-x64 -o "$env:RUNNER_TEMP/before" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true | Out-Null
+          $variants = [ordered]@{ "shipped" = "windows/dist/Shellpane"; "earlier build style" = "$env:RUNNER_TEMP/before" }
+          foreach ($name in $variants.Keys) {
+            $dir = $variants[$name]
+            $size = [math]::Round((Get-Item "$dir/Shellpane.exe").Length / 1MB, 1)
+            Write-Output "===== $name ($size MB)"
+            for ($i = 1; $i -le 3; $i++) {
+              $trace = "$env:RUNNER_TEMP/trace-$i.txt"
+              Remove-Item $trace -ErrorAction SilentlyContinue
+              $env:SHELLPANE_STARTUP_TRACE = $trace
+              $env:SHELLPANE_EXIT_AFTER_START = "1"
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $p = Start-Process "$dir/Shellpane.exe" -PassThru
+              if (-not $p.WaitForExit(120000)) { Write-Output "launch $i did not finish in 2 minutes"; $p.Kill() }
+              if ($name -eq "shipped" -and ($p.ExitCode -ne 0 -or -not (Test-Path $trace))) { $broken++ }
+              Write-Output "--- launch ${i}: exit code $($p.ExitCode), $($sw.ElapsedMilliseconds) ms in all"
+              if (Test-Path $trace) { Get-Content $trace } else { Write-Output "(no trace: it stopped before showing the window)" }
+            }
+          }
+          $log = Join-Path $env:LOCALAPPDATA "Shellpane/crash.log"
+          if (Test-Path $log) { Write-Output "===== crash.log"; Get-Content $log }
+          # A build that doesn't open isn't offered for download.
+          if ($broken -gt 0) { Write-Output "::error::Shellpane.exe failed to start $broken time(s)"; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shellpane-windows-x64
+          path: windows/dist/Shellpane/
+          if-no-files-found: error
+      - name: Test
+        if: always()
+        run: dotnet test windows/Shellpane.Windows.sln --logger "console;verbosity=normal"
+        env:
+          SHELLPANE_SCREENSHOTS: ${{ runner.temp }}\screenshots
+      - name: Screenshots of the real Windows rendering
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screenshots
+          path: ${{ runner.temp }}\screenshots
+          if-no-files-found: ignore
+      - name: Real keyboard and mouse check (Ctrl+F, right-click on a tab, mouse back button in the real Shellpane.exe)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $shots = "${{ runner.temp }}\screenshots"
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\ctrlf-check\deep" | Out-Null
+          Set-Content "$env:USERPROFILE\ctrlf-check\deep\quarterly-report.txt" "x"
+          $keys = "$env:RUNNER_TEMP\keys.txt"
+          $trace = "$env:RUNNER_TEMP\trace-keys.txt"
+          $env:SHELLPANE_KEY_TRACE = $keys
+          $env:SHELLPANE_STARTUP_TRACE = $trace
+          $p = Start-Process "windows/dist/Shellpane/Shellpane.exe" -PassThru
+          for ($t = 0; $t -lt 60 -and -not ((Test-Path $trace) -and (Select-String -Quiet "ready" $trace)); $t++) { Start-Sleep 1 }
+          Start-Sleep 2
+          $wsh = New-Object -ComObject WScript.Shell
+          Write-Output "brought to front: $($wsh.AppActivate($p.Id))"
+          Start-Sleep 1
+          [System.Windows.Forms.SendKeys]::SendWait("^f")
+          Start-Sleep -Milliseconds 700
+          [System.Windows.Forms.SendKeys]::SendWait("quarterly")
+          Start-Sleep 8
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$shots\windows-real-ctrl-f.png")
+          # A real right-click on the left pane's tab, then up a folder and the mouse's back button.
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Mouse { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra); }'
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+          Start-Sleep 1
+          [Mouse]::SetCursorPos(300, 56) | Out-Null
+          [Mouse]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero); [Mouse]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep 2
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$shots\windows-real-tab-right-click.png")
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+          Start-Sleep 1
+          [Mouse]::SetCursorPos(430, 400) | Out-Null
+          [Mouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Mouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+          [System.Windows.Forms.SendKeys]::SendWait("%{UP}")
+          Start-Sleep 1
+          [Mouse]::mouse_event(0x0080, 0, 0, 1, [UIntPtr]::Zero); [Mouse]::mouse_event(0x0100, 0, 0, 1, [UIntPtr]::Zero)
+          Start-Sleep 2
+          $p.Kill()
+          Write-Output "===== what the app saw"
+          if (Test-Path $keys) { Get-Content $keys } else { Write-Output "(nothing: no keys reached the window)" }
+      - name: Screenshots in the log (for reviewers who can't download artifacts)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem "${{ runner.temp }}\screenshots" -Filter "windows-*.png" -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Output "BEGIN-PNG $($_.Name)"
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Output ("PNG:" + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
+            Write-Output "END-PNG $($_.Name)"
+          }

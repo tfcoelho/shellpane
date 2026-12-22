@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>shellpane-askpass</AssemblyName>
+    <RootNamespace>Shellpane.Askpass</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Native AOT where the toolchain allows it (building on Windows): a ~2 MB .exe with no runtime to load. -->
+    <PublishAot Condition="'$(OS)' == 'Windows_NT'">true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+</Project>

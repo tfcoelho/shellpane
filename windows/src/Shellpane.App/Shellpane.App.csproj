@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Shellpane</AssemblyName>
+    <RootNamespace>Shellpane.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/shellpane.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+  <!-- dotnet publish -r win-x64: a folder with Shellpane.exe and the .NET runtime beside it, nothing to install.
+       Not one big exe: antivirus reads an unsigned file whole before Windows may start it, and with everything in a
+       single 128 MB file that took 15 to 20 seconds. As separate files, most are Microsoft's own signed ones. For the
+       same reason the runtime isn't trimmed (that rewrites its files, which removes the signatures). -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <!-- Precompiled: no compiling at every launch. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>false</TieredPGO>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('win'))">
+    <WindowsOnly>true</WindowsOnly>
+    <DefineConstants>$(DefineConstants);WINDOWS_ONLY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.2.3" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(WindowsOnly)' == 'true'">
+    <PackageReference Include="Avalonia.Win32" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Skia" Version="11.2.3" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(WindowsOnly)' != 'true'">
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Shellpane.Core/Shellpane.Core.csproj" />
+    <!-- In development builds shellpane-askpass lands next to Shellpane. A release publishes it on its own
+         (Native AOT on Windows) into the same folder: see build.ps1. -->
+    <ProjectReference Include="../Shellpane.Askpass/Shellpane.Askpass.csproj" Condition="'$(RuntimeIdentifier)' == ''" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Shellpane.App.Tests" />
+  </ItemGroup>
+</Project>

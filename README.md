@@ -41,6 +41,11 @@ https://github.com/user-attachments/assets/ffaac46b-b1fd-42e7-ad3a-ff965989ada8
 
 No analytics, no tracking: Shellpane makes no network connections other than the SSH connections you open.
 
+## Windows
+
+A Windows version lives in [`windows/`](windows/README.md): the same idea (Windows' own OpenSSH, your
+`~/.ssh/config`, keys and agent), built with .NET and Avalonia, sharing this app's database schema and backup format.
+
 ## Build from source
 
 Needs macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`). No Xcode required.
@@ -66,6 +71,7 @@ e2e/run.sh                         # end-to-end self-test against a throwaway lo
 | `design/` | app icon and design tokens |
 | `site/` | the website, published to GitHub Pages by `.github/workflows/pages.yml` |
 | `video/` | the launch video, rendered with [Remotion](https://www.remotion.dev) from the real app |
+| `windows/` | the Windows version (.NET and Avalonia); see its own README |
 
 ## Making a release
 

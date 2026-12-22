@@ -1,0 +1,8 @@
+<Project>
+  <!-- Which commit this is, for About (see BuildInfo). -->
+  <Target Name="StampCommit" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="InitializeSourceControlInformation">
+    <ItemGroup Condition="'$(SourceRevisionId)' != ''">
+      <AssemblyMetadata Include="Commit" Value="$(SourceRevisionId)" />
+    </ItemGroup>
+  </Target>
+</Project>

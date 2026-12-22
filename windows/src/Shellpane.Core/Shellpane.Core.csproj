@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Shellpane.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The same schema and migrations as the Mac app: one source of truth, so a database or backup means the same thing on both. -->
+    <EmbeddedResource Include="../../../db/schema.sql" LogicalName="migrations/v1.sql" />
+    <EmbeddedResource Include="../../../db/migrations/v2.sql" LogicalName="migrations/v2.sql" />
+    <EmbeddedResource Include="../../../db/migrations/v3.sql" LogicalName="migrations/v3.sql" />
+    <EmbeddedResource Include="../../../db/migrations/v4.sql" LogicalName="migrations/v4.sql" />
+    <EmbeddedResource Include="../../../db/migrations/v5.sql" LogicalName="migrations/v5.sql" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Shellpane.Core.Tests" />
+  </ItemGroup>
+</Project>
