@@ -48,18 +48,61 @@ public static class Icons
     /// <summary>Icon choices for servers and folders, by the names the Mac app stores (SF Symbol names), so a backup keeps them.</summary>
     public static readonly (string Name, string Title, string Path)[] Choices =
     [
+        ("externaldrive.connected.to.line.below", "Shared drive", Share),
+        ("network", "Network", "M17 16l-4-4V8.82C14.16 8.4 15 7.3 15 6c0-1.66-1.34-3-3-3S9 4.34 9 6c0 1.3.84 2.4 2 2.82V12l-4 4H3v5h5v-3.05l4-4.2 4 4.2V21h5v-5h-4z"),
+        ("cpu", "Processor", "M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z"),
+        ("display", "Display", Desktop),
+        ("house", "Home", Home),
+        ("building.2", "Office", "M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z"),
+        ("briefcase", "Work", "M20 6h-4V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-6 0h-4V4h4v2z"),
+        ("cart", "Shop", "M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.14.12-.31.12-.48 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"),
+        ("flask", "Lab", "M9 2h6v2h-1v5.2l5.7 9.5C20.5 20 19.6 22 18 22H6c-1.6 0-2.5-2-1.7-3.3L10 9.2V4H9V2zm3 8.3L8.6 16h6.8L12 10.3z"),
+        ("graduationcap", "Study", "M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z"),
+        ("lock.shield", "Private", "M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"),
+        ("wrench.and.screwdriver", "Tools", "M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"),
+        ("photo", "Pictures", Pictures),
+        ("film", "Videos", Videos),
+        ("music.note", "Music", Music),
+        ("doc.text", "Documents", Document),
+        ("shippingbox", "Package", "M12 2L3 6.5v11L12 22l9-4.5v-11L12 2zm0 2.2L17.8 7 12 9.9 6.2 7 12 4.2zM5 8.7l6 3v7.4l-6-3V8.7zm8 10.4v-7.4l6-3v7.4l-6 3z"),
+        ("chart.bar", "Chart", "M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"),
+        ("gamecontroller", "Games", "M21.58 16.09l-1.09-7.66C20.21 6.46 18.52 5 16.53 5H7.47C5.48 5 3.79 6.46 3.51 8.43l-1.09 7.66C2.2 17.63 3.39 19 4.94 19c.68 0 1.32-.27 1.8-.75L9 16h6l2.25 2.25c.48.48 1.13.75 1.8.75 1.56 0 2.75-1.37 2.53-2.91zM11 11H9v2H8v-2H6v-1h2V8h1v2h2v1zm4-1c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm2 3c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"),
+        ("leaf", "Leaf", "M6.05 8.05c-2.73 2.73-2.73 7.15-.02 9.88 1.47-3.4 4.09-6.24 7.36-7.93-2.77 2.34-4.71 5.61-5.39 9.32 2.6 1.23 5.8.78 7.95-1.37C19.43 14.47 20 4 20 4S9.53 4.57 6.05 8.05z"),
+        ("folder.fill", "Filled folder", "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"),
+        ("tray.full", "Inbox", "M19 3H4.99c-1.11 0-1.98.89-1.98 2L3 19c0 1.1.88 2 1.99 2H19c1.1 0 2-.9 2-2V5c0-1.11-.9-2-2-2zm0 12h-4c0 1.66-1.35 3-3 3s-3-1.34-3-3H4.99V5H19v10z"),
+        ("archivebox", "Archive", "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"),
+        ("tag", "Tag", "M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.42l9 9c.36.36.86.58 1.41.58.55 0 1.05-.22 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42zM5.5 7C4.67 7 4 6.33 4 5.5S4.67 4 5.5 4 7 4.67 7 5.5 6.33 7 5.5 7z"),
+        ("arrow.triangle.2.circlepath", "Sync", Sync),
         ("server.rack", "Server", Server),
         ("externaldrive", "Drive", Drive),
         ("cloud", "Cloud", Cloud),
         ("globe", "Website", Globe),
         ("cylinder", "Database", Database),
-        ("chevron.left.forwardslash.chevron.right", "Code", Code),
+        ("chevron.left.forwardslash.chevron.right", "Code", "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"),
         ("terminal", "Terminal", Terminal),
         ("desktopcomputer", "Computer", Computer),
         ("folder", "Folder", Folder),
         ("star", "Star", StarFilled),
         ("key", "Key", Key),
     ];
+
+    /// <summary>What a server can look like: the Mac app's choices, and the ones earlier versions here offered.</summary>
+    public static readonly string[] ServerChoices =
+    [
+        "server.rack", "externaldrive.connected.to.line.below", "cloud", "globe", "network", "cpu", "display", "terminal",
+        "house", "building.2", "briefcase", "cart", "flask", "graduationcap", "lock.shield", "wrench.and.screwdriver",
+        "photo", "film", "music.note", "doc.text", "shippingbox", "chart.bar", "gamecontroller", "leaf", "cylinder", "externaldrive", "key", "star",
+    ];
+
+    /// <summary>What a folder, group, sync or place can look like.</summary>
+    public static readonly string[] FolderChoices =
+    [
+        "folder", "folder.fill", "tray.full", "archivebox", "doc.text", "photo", "film", "music.note",
+        "globe", "terminal", "chevron.left.forwardslash.chevron.right", "server.rack", "cloud", "shippingbox", "briefcase", "cart",
+        "house", "flask", "graduationcap", "chart.bar", "lock.shield", "wrench.and.screwdriver", "star", "tag",
+    ];
+
+    public static string TitleOf(string name) => Choices.FirstOrDefault(c => c.Name == name).Title ?? name;
 
     public static string ForName(string? name, string fallback) =>
         Choices.FirstOrDefault(c => c.Name == name).Path ?? fallback;

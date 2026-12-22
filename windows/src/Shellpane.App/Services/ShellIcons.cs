@@ -13,7 +13,7 @@ namespace Shellpane.App.Services;
 /// Asking Windows can be slow (it may load another program's icon handler, or read the file), so what a list needs is
 /// asked for on a background thread (Prepare), and the UI thread turns the pixels into bitmaps.
 /// </summary>
-public static class ShellIcons
+public static partial class ShellIcons
 {
     public static bool Available { get; } = OperatingSystem.IsWindows();
 

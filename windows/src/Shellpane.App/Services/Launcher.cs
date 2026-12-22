@@ -43,6 +43,9 @@ public static class Launcher
         _ => "Command Prompt",
     };
 
+    /// <summary>The ones this PC has: PowerShell and Command Prompt come with Windows.</summary>
+    public static IEnumerable<Terminal> Installed => Enum.GetValues<Terminal>().Where(t => t != Terminal.WindowsTerminal || WindowsTerminalPath() != null);
+
     public static Terminal Parse(string? s) => Enum.TryParse<Terminal>(s, out var t) ? t : Terminal.WindowsTerminal;
 
     /// <summary>Windows Terminal is an app execution alias in %LOCALAPPDATA%\Microsoft\WindowsApps.</summary>

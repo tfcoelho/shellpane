@@ -12,8 +12,9 @@ namespace Shellpane.App.Services;
 static class Warmup
 {
     static Task<AppServices>? _services;
-    static Task<List<FileEntry>>? _home;
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<List<FileEntry>>> Listed = new();
     static string _homePath = "";
+    static bool _done;
 
     /// <summary>What the sidebar asks Windows for, once it's known.</summary>
     public static Task<SidebarFacts>? Sidebar { get; private set; }
@@ -21,18 +22,17 @@ static class Warmup
     public static void Begin()
     {
         OpenLibraries();
-        _services = Task.Run(() => StartupTrace.Time("services (database, settings), in the background", AppServices.Create));
+        _services = Task.Run(() => StartupTrace.Time("services (database, settings), in the background", () =>
+        {
+            var services = AppServices.Create();
+            // The folders the panes were on last time, read while the window is made.
+            foreach (var folder in PaneMemory.LocalFolders(services.Settings))
+                if (folder.Length > 0 && !ShellIcons.IsNetwork(folder)) Read(folder);
+            return services;
+        }));
         Sidebar = Task.Run(() => StartupTrace.Time("drives and shares, in the background", () => SidebarFacts.Ask(Shellpane.Core.Shares.NetworkShares.ForThisSystem())));
         _homePath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        _home = Task.Run(async () =>
-        {
-            var entries = await LocalOps.Shared.ListAsync(_homePath).ConfigureAwait(false);
-            DriveNames.Learn(_homePath);
-            entries.Sort(RowComparer.Listed);
-            await ShellIcons.PrepareAsync(entries).ConfigureAwait(false);
-            StartupTrace.Mark("home folder listed, in the background");
-            return entries;
-        });
+        Read(_homePath);
         _ = Task.Run(async () =>
         {
             var icons = SidebarFacts.QuickAccess().Select(q => ShellIcons.PrepareLocal(q.Path, true)).ToList();
@@ -45,18 +45,29 @@ static class Warmup
         });
     }
 
+    static void Read(string folder) => Listed.GetOrAdd(folder, path => Task.Run(async () =>
+    {
+        var entries = await LocalOps.Shared.ListAsync(path).ConfigureAwait(false);
+        DriveNames.Learn(path);
+        entries.Sort(RowComparer.Listed);
+        await ShellIcons.PrepareAsync(entries).ConfigureAwait(false);
+        StartupTrace.Mark("a folder listed, in the background");
+        return entries;
+    }));
+
     public static AppServices Services() => _services?.GetAwaiter().GetResult() ?? AppServices.Create();
 
-    /// <summary>The first listing of the home folder, for the panes the window opens with; null for anything else.</summary>
+    /// <summary>The first listing of the folders the window opens with; null for anything else.</summary>
     public static Task<List<FileEntry>>? Listing(Location location, string path) =>
-        location is Location.Local && _home is { IsFaulted: false } home && path == _homePath ? Copy(home) : null;
+        location is Location.Local && !_done && Listed.TryGetValue(path, out var first) && !first.IsFaulted ? Copy(first) : null;
 
     static async Task<List<FileEntry>> Copy(Task<List<FileEntry>> listing) => [.. await listing];
 
     /// <summary>The window is up: from here on, folders are read afresh.</summary>
     public static void Done()
     {
-        _home = null;
+        _done = true;
+        Listed.Clear();
         Sidebar = null;
         _services = null;
     }

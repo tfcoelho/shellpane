@@ -28,6 +28,8 @@ public sealed class AppServices
     /// <summary>Once the window is up, in the background: forgets activity older than you want kept.</summary>
     public void Housekeeping()
     {
+        Views.PreviewCache.Clean();
+        RemoteEditing.CleanUp();
         try { Log.Prune(Settings.Get("log_retention_days", 30)); } catch { }  // tried again at the next launch
     }
 
@@ -86,6 +88,9 @@ public sealed class AppServices
         get => Settings.Get("keyboard", "explorer") == "commander";
         set => Settings.Set("keyboard", value ? "commander" : "explorer");
     }
+
+    /// <summary>Off in tests: a drag to other apps needs a real mouse.</summary>
+    public bool DragsOut { get; set; } = true;
 
     public int ParallelTransfers => Math.Clamp(Settings.Get("parallel_per_session", 3), 1, 8);
 

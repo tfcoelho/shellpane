@@ -53,6 +53,14 @@ public sealed class FileRow : INotifyPropertyChanged
     public bool IsDrive { get; }
     /// <summary>In search results: the folder it was found in, relative to where the search started.</summary>
     public string Folder { get; init; } = "";
+    /// <summary>Its folder, when that was opened in place in the list.</summary>
+    public FileRow? Parent { get; init; }
+    public int Depth => Parent == null ? 0 : Parent.Depth + 1;
+    /// <summary>A folder with a ▸ that shows what's inside it right here in the list.</summary>
+    public bool CanOpenInPlace { get; init; }
+    public bool IsOpenInPlace { get; set; }
+    /// <summary>Whether the list is sorted from last to first, so a folder still comes before what's in it.</summary>
+    internal Func<bool>? Descending { get; init; }
     public string Name => Entry.Name;
     public bool IsDirectory => Entry.IsDirectory;
     public bool IsLink => Entry.Attributes.FileType == FileType.Symlink;
@@ -148,7 +156,27 @@ public sealed class NaturalComparer : IComparer<string>
 
 sealed class RowComparer(Func<FileRow, FileRow, int> compare) : System.Collections.IComparer
 {
-    public int Compare(object? x, object? y) => x is FileRow a && y is FileRow b ? compare(a, b) : 0;
+    public int Compare(object? x, object? y)
+    {
+        if (x is not FileRow a || y is not FileRow b) return 0;
+        return a.Parent == b.Parent ? compare(a, b) : CompareInTree(a, b);
+    }
+
+    /// <summary>Folders opened in place keep what's in them right below: rows compare where their folders part ways.</summary>
+    int CompareInTree(FileRow a, FileRow b)
+    {
+        FileRow x = a, y = b;
+        while (x.Depth > y.Depth) x = x.Parent!;
+        while (y.Depth > x.Depth) y = y.Parent!;
+        if (x == y)
+        {
+            // One is inside the other: the folder comes first, whichever way the list is sorted.
+            var folderFirst = x == a ? -1 : 1;
+            return a.Descending?.Invoke() == true ? -folderFirst : folderFirst;
+        }
+        while (x.Parent != y.Parent) { x = x.Parent!; y = y.Parent!; }
+        return compare(x, y);
+    }
 
     /// <summary>The order a folder is listed in, for entries that aren't rows yet (sorted in the background).</summary>
     public static readonly Comparison<FileEntry> Listed = (a, b) =>

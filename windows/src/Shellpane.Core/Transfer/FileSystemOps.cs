@@ -337,6 +337,14 @@ public sealed class RemoteOps : IFileSystemOps
 
 public static class FileNames
 {
+    /// <summary>A name from a server, for a file on this PC: what Windows doesn't take in a name becomes "_".</summary>
+    public static string LocalSafe(string name)
+    {
+        const string bad = "<>:\"/\\|?*";
+        var safe = string.Concat(name.Select(c => c < ' ' || bad.Contains(c) ? '_' : c)).TrimEnd('.', ' ');
+        return safe.Length > 0 ? safe : "_";
+    }
+
     /// <summary>"report.pdf" taken → "report 2.pdf", "report 3.pdf"… Folders and dotfiles keep their whole name as the stem.</summary>
     public static async Task<string> UniqueNameAsync(string name, Func<string, Task<bool>> isTaken)
     {

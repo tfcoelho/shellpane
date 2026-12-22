@@ -13,6 +13,19 @@ public sealed class PaneArea : Decorator
 {
     readonly Dictionary<Guid, PaneView> _panes = new();
 
+    /// <summary>No pane gets smaller than this.</summary>
+    public const double MinPaneWidth = 220, MinPaneHeight = 140;
+
+    /// <summary>The smallest room these panes fit in, dividers included.</summary>
+    public static Size SmallestSize(PaneLayout layout)
+    {
+        if (layout is not PaneLayout.Split s) return new Size(MinPaneWidth, MinPaneHeight);
+        var parts = s.Children.Select(SmallestSize).ToList();
+        var dividers = 4 * (parts.Count - 1);
+        return s.Axis == Axis.Row ? new Size(parts.Sum(p => p.Width) + dividers, parts.Max(p => p.Height))
+                                  : new Size(parts.Max(p => p.Width), parts.Sum(p => p.Height) + dividers);
+    }
+
     public PaneArea(PaneLayout layout) => Layout = layout;
 
     public PaneLayout Layout { get; private set; }
@@ -69,8 +82,8 @@ public sealed class PaneArea : Decorator
                 grid.Children.Add(splitter);
             }
             var size = new GridLength(split.Sizes[i] * 1000, GridUnitType.Star);
-            if (row) grid.ColumnDefinitions.Add(new ColumnDefinition(size) { MinWidth = 220 });
-            else grid.RowDefinitions.Add(new RowDefinition(size) { MinHeight = 140 });
+            if (row) grid.ColumnDefinitions.Add(new ColumnDefinition(size) { MinWidth = MinPaneWidth });
+            else grid.RowDefinitions.Add(new RowDefinition(size) { MinHeight = MinPaneHeight });
             var child = Build(split.Children[i], [.. path, i]);
             if (row) Grid.SetColumn(child, i * 2); else Grid.SetRow(child, i * 2);
             grid.Children.Add(child);

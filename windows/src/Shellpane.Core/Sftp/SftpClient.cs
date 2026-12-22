@@ -26,6 +26,17 @@ public sealed partial class SftpClient : IDisposable
         transport.OnClose = detail => Fail(new SftpConnectionClosedException(detail));
     }
 
+    /// <summary>
+    /// A client that has already ended, for a pane that remembers a server from last time: it's shown as not connected, and
+    /// nothing connects until someone asks.
+    /// </summary>
+    public static SftpClient NotConnected()
+    {
+        var c = new SftpClient(new ProcessTransport("ssh", []));
+        c._closedError = new SftpConnectionClosedException("Not connected.");
+        return c;
+    }
+
     public ProcessTransport Transport { get; }
     public uint ServerVersion { get; private set; }
     public IReadOnlyDictionary<string, string> Extensions { get; private set; } = new Dictionary<string, string>();

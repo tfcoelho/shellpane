@@ -16,7 +16,7 @@ using Shellpane.Core.Transfer;
 namespace Shellpane.App.Views;
 
 /// <summary>The window: menus, sidebar, up to six panes, transfers along the bottom.</summary>
-public sealed class MainWindow : Window, IPaneHost, ISidebarHost
+public sealed partial class MainWindow : Window, IPaneHost, ISidebarHost
 {
     readonly PaneArea _area;
     readonly Sidebar _sidebar;
@@ -38,19 +38,37 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         Dialogs.Dialogs.Owner = this;
         this.Res(BackgroundProperty, "SpBg");
 
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var first = new PaneView(this, Location.ThisPC, home);
-        var second = new PaneView(this, Location.ThisPC, home);
-        _area = new PaneArea(PaneLayout.FromPreset(LayoutPreset.SideBySide, [first.Id, second.Id]));
-        _area.Add(first);
-        _area.Add(second);
+        // The panes from last time; the first time, two on the home folder.
+        PaneView first;
+        if (PaneMemory.Restore(this) is var (layout, panes, active))
+        {
+            _area = new PaneArea(layout);
+            foreach (var p in panes) _area.Add(p);
+            first = active;
+        }
+        else
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            first = new PaneView(this, Location.ThisPC, home);
+            var second = new PaneView(this, Location.ThisPC, home);
+            _area = new PaneArea(PaneLayout.FromPreset(LayoutPreset.SideBySide, [first.Id, second.Id]));
+            _area.Add(first);
+            _area.Add(second);
+        }
         _area.Rebuild();
         _active = first;
         first.SetActive(true);
+        StartRemembering();
 
         _sidebar = new Sidebar(this);
         var transfers = new TransfersPanel(app.Transfers);
         app.Transfers.Finished += item => ReloadPanesShowing(item);
+        app.Editing.Said += text => _active.Say(text);
+        app.Editing.Uploaded += (session, folder) =>
+        {
+            foreach (var p in _area.Panes.Values)
+                if (p.Location is Location.Remote r && r.Session.Key == session.Key && p.CurrentPath == folder) _ = p.ReloadAsync();
+        };
         app.Connections.Changed += OnConnectionsChanged;
 
         _root = new Grid { ColumnDefinitions = [_sidebarColumn, new ColumnDefinition(4, GridUnitType.Pixel), new ColumnDefinition(1, GridUnitType.Star)] };
@@ -61,6 +79,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         _root.Children.Add(_sidebar);
         _root.Children.Add(splitter);
         _root.Children.Add(_area);
+        if (app.Settings.Get("inspector", false)) ToggleInspector();
 
         var dock = new DockPanel();
         var menu = BuildCommandBar();
@@ -76,7 +95,10 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         }
         dock.Children.Add(transfers);
         dock.Children.Add(_root);
-        Content = dock;
+        var everything = new Grid();
+        everything.Children.Add(dock);
+        everything.Children.Add(_layer);
+        Content = everything;
 
         Opened += (_, _) => first.FocusList();
         // Drives mapped or dropped elsewhere (Explorer, net use, a VPN going away) show up when you come back.
@@ -96,6 +118,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
     /// </summary>
     void OnMouseBackForward(object? sender, PointerPressedEventArgs e)
     {
+        if (_picker != null) return;
         var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
         if (kind is not (PointerUpdateKind.XButton1Pressed or PointerUpdateKind.XButton2Pressed)) return;
         var pane = e.Source is Visual v
@@ -132,6 +155,12 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
             var m = Item(header, action, gesture);
             m.ToggleType = MenuItemToggleType.CheckBox;
             m.IsChecked = on;
+            return m;
+        }
+        MenuItem Choose(string header, bool on, Action action, string gesture)
+        {
+            var m = Check(header, on, action, gesture);
+            m.ToggleType = MenuItemToggleType.Radio;
             return m;
         }
         Button Labeled(string icon, string label, string tip, Func<ContextMenu>? menu = null, Action? click = null)
@@ -183,8 +212,10 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         bar.Children.Add(Plain(Icons.Rename, "Rename (F2)", () => _active.BeginRename()));
         bar.Children.Add(Plain(Icons.Delete, "Delete (Delete)", () => _ = _active.DeleteAsync()));
         bar.Children.Add(Divider());
-        bar.Children.Add(Labeled(Icons.Transfer, "Copy to", "Copy the selection to the other pane" + (commander ? " (F5)" : ""),
-                                 click: () => _ = _active.CopyToOtherPaneAsync(TransferMode.Copy)));
+        bar.Children.Add(Labeled(Icons.Transfer, "Copy to", "Copy the selection to another pane or tab: pick which one" + (commander ? " (F5)" : ""),
+                                 click: () => _ = _active.CopyToOtherPaneAsync(TransferMode.Copy, ask: true)));
+        bar.Children.Add(Labeled(Icons.Forward, "Move to", "Move the selection to another pane or tab: pick which one" + (commander ? " (F6)" : ""),
+                                 click: () => _ = _active.CopyToOtherPaneAsync(TransferMode.Move, ask: true)));
         bar.Children.Add(Divider());
         bar.Children.Add(Labeled(Icons.Sort, "Sort", "Sort by", () => new ContextMenu
         {
@@ -203,8 +234,18 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         {
             ItemsSource = new Control[]
             {
+                Choose("List", _active.View == ViewMode.List, () => _active.SetView(ViewMode.List), "Ctrl+D1"),
+                Choose("Icons", _active.View == ViewMode.Icons, () => _active.SetView(ViewMode.Icons), "Ctrl+D2"),
+                Choose("Columns", _active.View == ViewMode.Columns, () => _active.SetView(ViewMode.Columns), "Ctrl+D3"),
+                new Separator(),
+                Item("Larger", () => _active.ZoomBy(1), "Ctrl+OemPlus"),
+                Item("Smaller", () => _active.ZoomBy(-1), "Ctrl+OemMinus"),
+                Item("Normal size", () => _active.ZoomBy(0), "Ctrl+D0"),
+                new Separator(),
                 Check("Hidden items", App.ShowHidden, ToggleHidden, "Ctrl+H"),
                 Check("Navigation pane", _sidebarColumn.Width.Value >= 1, ToggleSidebar),
+                Check("Details and log", _inspector != null, ToggleInspector, "Ctrl+Alt+I"),
+                Item("Quick Look", () => _active.ToggleQuickLook(), commander ? "F3" : "Space"),
                 Item("Filter this folder…", () => _active.ShowFilterBox()),
                 new Separator(),
                 new MenuItem { Header = "Layout", Icon = Icons.Make(Icons.Split, 14), ItemsSource = Enum.GetValues<LayoutPreset>().Select(p => (Control)Item(PaneLayout.Title(p), () => ApplyPreset(p))).ToArray() },
@@ -254,8 +295,16 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         if (KeyTrace.Enabled) KeyTrace.Log($"key {e.Key} ({e.KeyModifiers}) from {e.Source?.GetType().Name}, focus on {FocusManager?.GetFocusedElement()?.GetType().Name ?? "nothing"}");
+        if (_picker != null) { _picker.Key(e); return; }
+        if (_mover != null) { if (e.Key == Key.Escape) _mover.End(null); e.Handled = true; return; }
         Action? action = (e.Key, ctrl, shift, alt) switch
         {
+            (Key.D1, true, false, false) => () => _active.SetView(ViewMode.List),
+            (Key.D2, true, false, false) => () => _active.SetView(ViewMode.Icons),
+            (Key.D3, true, false, false) => () => _active.SetView(ViewMode.Columns),
+            (Key.OemPlus or Key.Add, true, _, false) => () => _active.ZoomBy(1),
+            (Key.OemMinus or Key.Subtract, true, _, false) => () => _active.ZoomBy(-1),
+            (Key.D0 or Key.NumPad0, true, false, false) => () => _active.ZoomBy(0),
             (Key.K, true, false, false) => () => _ = ConnectDialogAsync(),
             // Back and forward from anywhere in the window, as in Explorer (and the keys some mice and keyboards send).
             (Key.Left, false, false, true) => () => _ = _active.GoBackAsync(),
@@ -279,10 +328,11 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
             (Key.T, true, false, true) => () => _active.OpenTerminal(),
             (Key.A, true, false, true) => () => new ActivityWindow(App).Show(this),
             (Key.S, true, false, true) => ToggleSidebar,
-            (Key.Left, true, false, true) => () => FocusNeighbour(-1, Axis.Row),
-            (Key.Right, true, false, true) => () => FocusNeighbour(1, Axis.Row),
-            (Key.Up, true, false, true) => () => FocusNeighbour(-1, Axis.Column),
-            (Key.Down, true, false, true) => () => FocusNeighbour(1, Axis.Column),
+            (Key.I, true, false, true) => ToggleInspector,
+            (Key.Left, true, false, true) => () => FocusNeighbour(Edge.Left),
+            (Key.Right, true, false, true) => () => FocusNeighbour(Edge.Right),
+            (Key.Up, true, false, true) => () => FocusNeighbour(Edge.Top),
+            (Key.Down, true, false, true) => () => FocusNeighbour(Edge.Bottom),
             (Key.OemComma, true, false, false) => () => _ = new SettingsWindow(App).ShowAsync<object>(this),
             (Key.F1, false, false, false) => () => _ = ShortcutsAsync(),
             (Key.D1 or Key.D2 or Key.D3 or Key.D4 or Key.D5 or Key.D6, false, false, true) => () => FocusPaneNumber(e.Key - Key.D1),
@@ -295,101 +345,40 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         e.Handled = true;
     }
 
-    // Panes
+    /// <summary>The active pane is another one, or it shows something else.</summary>
+    void ActiveChanged() => _inspector?.Show(_active);
 
-    public void PaneActivated(PaneView pane)
+    public void SelectionChanged(PaneView pane)
     {
-        if (pane == _active) return;
-        _previous = _active;
-        _active.SetActive(false);
-        _active = pane;
-        pane.SetActive(true);
+        if (pane == _active) _inspector?.Show(pane);
     }
 
-    public PaneView? OtherPane(PaneView from)
-    {
-        if (_previous != null && _previous != from && _area.Panes.ContainsKey(_previous.Id)) return _previous;
-        var ordered = _area.Ordered.ToList();
-        if (ordered.Count < 2) return null;
-        var i = ordered.IndexOf(from);
-        return ordered[(i + 1) % ordered.Count];
-    }
+    Inspector? _inspector;
+    GridSplitter? _inspectorEdge;
 
-    public void Split(PaneView pane, Edge edge)
+    /// <summary>The panel at the right with the selection's details and the log.</summary>
+    internal Inspector? InspectorPanel => _inspector;
+
+    void ToggleInspector()
     {
-        if (_area.Layout.PaneIds.Count >= PaneLayout.MaxPanes)
+        if (_inspector != null)
         {
-            _ = Dialogs.Dialogs.InformAsync("Six panes is the most", "Close a pane to open another.");
+            _root.Children.Remove(_inspector);
+            _root.Children.Remove(_inspectorEdge!);
+            _root.ColumnDefinitions.RemoveRange(_root.ColumnDefinitions.Count - 2, 2);
+            _inspector = null;
+            App.Settings.Set("inspector", false);
             return;
         }
-        var fresh = new PaneView(this, pane.Location, pane.CurrentPath);
-        _area.Add(fresh);
-        _area.SetLayout(_area.Layout.Inserting(fresh.Id, pane.Id, edge));
-        PaneActivated(fresh);
-        fresh.FocusList();
-    }
-
-    public void ClosePane(PaneView pane)
-    {
-        if (_area.Layout.Removing(pane.Id) is not PaneLayout rest)
-        {
-            return;  // the last pane stays
-        }
-        _area.Remove(pane.Id);
-        _area.SetLayout(rest);
-        if (_previous == pane) _previous = null;
-        if (_active == pane)
-        {
-            var next = _previous ?? _area.Ordered.First();
-            _active = next;
-            next.SetActive(true);
-            _previous = null;
-            next.FocusList();
-        }
-    }
-
-    void CloseTabOrPane()
-    {
-        if (!_active.CloseTab()) ClosePane(_active);
-    }
-
-    internal void ApplyPresetForTest(LayoutPreset preset) => ApplyPreset(preset);
-
-    void ApplyPreset(LayoutPreset preset)
-    {
-        var existing = _area.Ordered.ToList();
-        var count = PaneLayout.PaneCount(preset);
-        while (existing.Count < count)
-        {
-            var p = new PaneView(this, _active.Location, _active.CurrentPath);
-            _area.Add(p);
-            existing.Add(p);
-        }
-        foreach (var extra in existing.Skip(count)) _area.Remove(extra.Id);
-        var kept = existing.Take(count).ToList();
-        _area.SetLayout(PaneLayout.FromPreset(preset, kept.Select(p => p.Id).ToList()));
-        if (!kept.Contains(_active)) { _active = kept[0]; _active.SetActive(true); }
-        if (_previous != null && !kept.Contains(_previous)) _previous = null;
-    }
-
-    void FocusNeighbour(int step, Axis axis)
-    {
-        // Reading order is good enough for rows; for columns, jump by the number of panes in a row.
-        var ordered = _area.Ordered.ToList();
-        var i = ordered.IndexOf(_active);
-        var rowLength = _area.Layout is PaneLayout.Split { Axis: Axis.Column } s && s.Children[0] is PaneLayout.Split inner ? inner.Children.Count : 1;
-        var j = i + step * (axis == Axis.Row ? 1 : Math.Max(1, rowLength));
-        if (j < 0 || j >= ordered.Count) return;
-        PaneActivated(ordered[j]);
-        ordered[j].FocusList();
-    }
-
-    void FocusPaneNumber(int n)
-    {
-        var ordered = _area.Ordered.ToList();
-        if (n < 0 || n >= ordered.Count) return;
-        PaneActivated(ordered[n]);
-        ordered[n].FocusList();
+        _inspector = new Inspector(App, _active, ToggleInspector);
+        _inspectorEdge = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Background = Brushes.Transparent };
+        _root.ColumnDefinitions.Add(new ColumnDefinition(4, GridUnitType.Pixel));
+        _root.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(270)) { MinWidth = 220, MaxWidth = 460 });
+        Grid.SetColumn(_inspectorEdge, _root.ColumnDefinitions.Count - 2);
+        Grid.SetColumn(_inspector, _root.ColumnDefinitions.Count - 1);
+        _root.Children.Add(_inspectorEdge);
+        _root.Children.Add(_inspector);
+        App.Settings.Set("inspector", true);
     }
 
     void ToggleHidden()
@@ -416,7 +405,7 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
     {
         // A pane on a session that closed shows the Reconnect banner on its next look.
         foreach (var p in _area.Panes.Values)
-            if (p.Location is Location.Remote r && !r.Session.IsAlive) _ = p.ReloadAsync();
+            if (p.Location is Location.Remote { Session: { IsAlive: false, IsRemembered: false } }) _ = p.ReloadAsync();
     }
 
     // Opening places (sidebar)
@@ -583,11 +572,11 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         return (share.DriveLetter != null && Starts(share.DriveLetter)) || Starts(share.RemotePath);
     }
 
-    public void EditServer(Favorite? favorite, string? alias = null) => _ = EditServerAsync(favorite, alias);
+    public void EditServer(Favorite? favorite, string? alias = null, string? group = null) => _ = EditServerAsync(favorite, alias, group);
 
-    async Task EditServerAsync(Favorite? favorite, string? alias)
+    async Task EditServerAsync(Favorite? favorite, string? alias, string? group)
     {
-        var form = new ServerForm(App, favorite, alias);
+        var form = new ServerForm(App, favorite, alias, group);
         var result = await form.ShowAsync<object>(this);
         App.NotifySavedItemsChanged();
         if (result is ServerForm.Outcome.Connect && form.Saved is Favorite saved) await OpenFavoriteAsync(saved);
@@ -607,13 +596,34 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
         var left = await Side(s.LeftFavoriteId);
         var right = await Side(s.RightFavoriteId);
         if (left == null || right == null) return;
-        new SyncWindow(App, left, s.LeftPath, right, s.RightPath, s).Show(this);
+        ShowSync(new SyncWindow(App, left, s.LeftPath, right, s.RightPath, s));
     }
 
     public void ShowSync(PaneView pane)
     {
-        var other = OtherPane(pane);
-        new SyncWindow(App, pane.Location, pane.CurrentPath, other?.Location ?? pane.Location, other?.CurrentPath ?? pane.CurrentPath, null).Show(this);
+        _ = ShowSyncAsync(pane);
+    }
+
+    async Task ShowSyncAsync(PaneView pane)
+    {
+        if (pane.IsStartPage || pane.IsThisPCRoot) { pane.Say("Open a folder here first, then compare it with another"); return; }
+        var from = pane.CurrentTab;
+        var request = new PickRequest
+        {
+            SourceNote = "Comparing this folder", Action = "Compare with this folder", Refuses = t => PaneView.WhyNot(t, from.Location, from.Path),
+        };
+        var place = OnlyOtherPane(pane) is { } only && request.Refuses(only.CurrentTab) == null ? new PickedPlace(only, only.CurrentTab) : await PickPlaceAsync(pane, request);
+        if (place != null) ShowSync(new SyncWindow(App, from.Location, from.Path, place.Tab.Location, place.Tab.Path, null));
+    }
+
+    void ShowSync(SyncWindow window)
+    {
+        window.Synced += (left, right) =>
+        {
+            foreach (var p in _area.Panes.Values)
+                if (TransferItem.IsSame(p.Location, left) || TransferItem.IsSame(p.Location, right)) _ = p.ReloadAsync();
+        };
+        window.Show(this);
     }
 
     public void ShowInfo(PaneView pane, FileRow row) => _ = new InfoDialog(App, pane, row.Entry).ShowAsync<object>(this);
@@ -668,20 +678,27 @@ public sealed class MainWindow : Window, IPaneHost, ISidebarHost
     static Task ShortcutsAsync() => Dialogs.Dialogs.InformAsync("Keyboard shortcuts", """
         As in File Explorer:
         Enter  open · Backspace  back · Alt+← / Alt+→  back / forward · Alt+↑  up
+        Space  Quick Look at a file · → / ←  open a folder in place, close it again
         F2  rename · F5  refresh · F3, Ctrl+F or Ctrl+E  search · F4, Alt+D or Ctrl+L  address bar
         Ctrl+Shift+N  new folder · Delete  to the Recycle Bin · Shift+Delete  delete for good
         Ctrl+X / Ctrl+C / Ctrl+V  cut, copy, paste (with Explorer too) · Ctrl+Shift+C  copy as path
         Alt+Enter  properties · F6  the other pane · Ctrl+A  select all
 
-        Commander keys (Options › Keyboard): F3 view · F4 edit · F5 copy to the other pane · F6 move
+        Commander keys (Options › Keyboard): F3 Quick Look · F4 edit · F5 copy to the other pane · F6 move
         F7 new folder · F8 delete · Space or Insert mark · / filter · ← and → up and open
-        Ctrl+K  connect · Ctrl+T  new tab · Ctrl+W  close tab or pane
+
+        Copy to and Move to (at the top): the panes and tabs that can take the files light up;
+        click one, or press its number. Esc backs out.
+        Ctrl+1 / Ctrl+2 / Ctrl+3  list, icons, columns · Ctrl++ / Ctrl+− / Ctrl+0  bigger, smaller, actual size
+        Ctrl+K  connect · Ctrl+T  new tab · Ctrl+W  close tab or pane · middle-click a tab to close it
+        Drag a tab to another pane, or to an edge to make a pane of it
         Ctrl+\  pane on the right · Ctrl+Shift+\  pane below · Alt+1…6  go to pane
         Ctrl+H  hidden files · Ctrl+D  favorite folder · Ctrl+R  reload
         Ctrl+F  find in this folder and below (Esc goes back)
         ☆ in the address bar adds this folder to Favorites; right-click a tab for favorite folders
         Ctrl+Alt+Y  sync folders · Ctrl+Alt+T  terminal here · Ctrl+Alt+A  activity
-        Drag files between panes to copy (hold Shift to move), or in from Explorer.
+        Ctrl+Alt+I  details and log
+        Drag files between panes to copy (hold Shift to move), or to and from Explorer.
         """);
 
     static Task AboutAsync() => Dialogs.Dialogs.InformAsync("Shellpane for Windows",

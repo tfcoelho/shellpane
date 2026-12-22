@@ -11,7 +11,6 @@ public sealed class RemoteEditSession
 {
     public enum UploadResult { Uploaded, Unchanged, RemoteChanged }
 
-    readonly SftpClient _client;
     readonly object _lock = new();
     uint? _remoteMTime;
     ulong? _remoteSize;
@@ -21,17 +20,19 @@ public sealed class RemoteEditSession
     {
         RemotePathValue = remotePath;
         LocalPath = localPath;
-        _client = client;
+        Client = client;
     }
 
     public string RemotePathValue { get; }
     public string LocalPath { get; }
+    /// <summary>The connection saves go through; a new one after it dropped.</summary>
+    public SftpClient Client { get; set; }
 
     public static async Task<RemoteEditSession> OpenAsync(string remotePath, SftpClient client, string editRoot)
     {
         var dir = Path.Combine(editRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        var local = Path.Combine(dir, RemotePath.LastComponent(remotePath));
+        var local = Path.Combine(dir, FileNames.LocalSafe(RemotePath.LastComponent(remotePath)));
         await client.DownloadAsync(remotePath, local).ConfigureAwait(false);
         var attrs = await client.StatAsync(remotePath).ConfigureAwait(false);
         var session = new RemoteEditSession(remotePath, local, client)
@@ -59,11 +60,11 @@ public sealed class RemoteEditSession
         if (!force)
         {
             FileAttributes? now = null;
-            try { now = await _client.StatAsync(RemotePathValue).ConfigureAwait(false); } catch { }
+            try { now = await Client.StatAsync(RemotePathValue).ConfigureAwait(false); } catch { }
             if (now != null && (now.ModificationTime != mtime || now.Size != size)) return UploadResult.RemoteChanged;
         }
-        await _client.UploadAsync(LocalPath, RemotePathValue).ConfigureAwait(false);
-        var after = await _client.StatAsync(RemotePathValue).ConfigureAwait(false);
+        await Client.UploadAsync(LocalPath, RemotePathValue).ConfigureAwait(false);
+        var after = await Client.StatAsync(RemotePathValue).ConfigureAwait(false);
         lock (_lock)
         {
             _lastUploadedHash = hash;

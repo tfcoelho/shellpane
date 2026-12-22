@@ -32,6 +32,21 @@ public sealed class ConnectionManager
     public IEnumerable<RemoteSession> Sessions => _sessions.Values.Where(s => s.IsAlive);
 
     public bool IsConnected(string key) => _sessions.TryGetValue(key, out var s) && s.IsAlive;
+    /// <summary>The same server saved twice, or saved and in the SSH config, is one connection: both show as connected.</summary>
+    public bool IsConnected(Favorite f) => SessionFor(f.Id, f.Target) != null;
+    public bool IsConnected(SshTarget target) => SessionFor(KeyOf(target), target) != null;
+    public bool IsConnecting(Favorite f) => _opening.ContainsKey(f.Id);
+    public bool IsConnecting(SshTarget target) => _opening.ContainsKey(KeyOf(target));
+    /// <summary>The last attempt to connect failed, or the connection dropped, and nothing has worked since.</summary>
+    public bool HasFailed(string key) => _failed.Contains(key);
+
+    public RemoteSession? SessionFor(string key, SshTarget target) =>
+        _sessions.TryGetValue(key, out var s) && s.IsAlive ? s : Sessions.FirstOrDefault(x => x.Target == target);
+
+    public static string KeyOf(SshTarget target) => "adhoc:" + target.DisplayName + ":" + (target.Port ?? 0);
+
+    readonly HashSet<string> _failed = [];
+    bool _shutDown;
 
     /// <summary>A saved server. <paramref name="typedPassword"/> comes from a Connect form.</summary>
     public Task<RemoteSession> ConnectAsync(Favorite favorite, string? typedPassword = null)
@@ -47,11 +62,14 @@ public sealed class ConnectionManager
     /// <summary>A typed address or an ssh_config alias, not saved.</summary>
     public Task<RemoteSession> ConnectAsync(SshTarget target, string? typedPassword = null)
     {
-        var key = "adhoc:" + target.DisplayName + ":" + (target.Port ?? 0);
+        var key = KeyOf(target);
+        // A host from the SSH config keeps the look chosen for it.
+        Appearance? look = null;
+        try { _app.Appearances.All().TryGetValue(AppearanceKey.Host(target.Host), out look); } catch { }
         return Once(key, async () =>
         {
             var context = new CredentialContext(null, target.DisplayName, _app.Secrets, typedPassword);
-            var session = await OpenAsync(target, key, target.Host, [], context, NextColour(), null);
+            var session = await OpenAsync(target, key, target.Host, [], context, look?.Colour is string c && c != "none" ? c : NextColour(), null, look?.Icon);
             session.Reopen = () => ConnectAsync(target);
             _sessions[key] = session;
             return session;
@@ -64,15 +82,26 @@ public sealed class ConnectionManager
         if (_opening.TryGetValue(key, out var pending)) return await pending;
         var task = open();
         _opening[key] = task;
-        try { return await task; }
-        finally { _opening.Remove(key); }
+        if (!task.IsCompleted) Changed?.Invoke();  // the sidebar's dot says it's connecting
+        try
+        {
+            var session = await task;
+            _failed.Remove(key);
+            return session;
+        }
+        catch { _failed.Add(key); throw; }
+        finally
+        {
+            _opening.Remove(key);
+            Changed?.Invoke();
+        }
     }
 
     async Task<RemoteSession> OpenFavoriteAsync(Favorite favorite, string? typedPassword)
     {
         var context = new CredentialContext(favorite.KeychainRef, "Shellpane: " + favorite.Name, _app.Secrets, typedPassword);
         var colour = favorite.Colour is string c && c != "none" ? c : NextColour();
-        var session = await OpenAsync(favorite.Target, favorite.Id, favorite.Name, favorite.ExtraSshOptions, context, colour, favorite.Id);
+        var session = await OpenAsync(favorite.Target, favorite.Id, favorite.Name, favorite.ExtraSshOptions, context, colour, favorite.Id, favorite.Icon);
         try { context.ConnectionSucceeded(); } catch { }
         try { _app.Favorites.MarkUsed(favorite.Id); } catch { }
         var id = favorite.Id;
@@ -83,7 +112,7 @@ public sealed class ConnectionManager
     }
 
     async Task<RemoteSession> OpenAsync(SshTarget target, string key, string label, IReadOnlyList<string> extraOptions,
-                                        CredentialContext context, string colour, string? favoriteId)
+                                        CredentialContext context, string colour, string? favoriteId, string? icon = null)
     {
         var helper = SshConnection.BundledAskpassHelper()
             ?? throw new SshConnectException(new SshFailure(SshFailureKind.Other,
@@ -108,13 +137,26 @@ public sealed class ConnectionManager
         _app.Log.Record(LogOperation.Connect, label, LogResult.Ok, target.DisplayName, favoriteId);
         string home;
         try { home = await client.RealpathAsync("."); } catch { home = "/"; }
-        var session = new RemoteSession(key, label, target, client, colour, home, favoriteId);
-        client.Closed += _ => Dispatcher.UIThread.Post(() => Changed?.Invoke());
+        var session = new RemoteSession(key, label, target, client, colour, home, favoriteId) { Icon = icon };
+        client.Closed += _ => Dispatcher.UIThread.Post(() =>
+        {
+            if (_shutDown) return;
+            if (!session.ClosedOnPurpose) _failed.Add(key);
+            Changed?.Invoke();
+        });
         if (favoriteId == null) Changed?.Invoke();
         return session;
     }
 
     string NextColour() => Rotation[_sessions.Count % Rotation.Length];
+
+    public void Disconnect(Favorite f) => Disconnect(SessionFor(f.Id, f.Target));
+    public void Disconnect(SshTarget target) => Disconnect(SessionFor(KeyOf(target), target));
+
+    void Disconnect(RemoteSession? session)
+    {
+        if (session != null && _sessions.FirstOrDefault(kv => kv.Value == session).Key is { } key) Disconnect(key);
+    }
 
     public void Disconnect(string key)
     {
@@ -122,6 +164,7 @@ public sealed class ConnectionManager
         {
             // Other keys may share the same session (an alias and a saved server for one destination).
             foreach (var other in _sessions.Where(kv => kv.Value == s).Select(kv => kv.Key).ToList()) _sessions.Remove(other);
+            s.ClosedOnPurpose = true;
             s.Client.Close();
             _app.Log.Record(LogOperation.Disconnect, s.Label, favoriteId: s.FavoriteId);
             Changed?.Invoke();
@@ -130,7 +173,8 @@ public sealed class ConnectionManager
 
     public void CloseAll()
     {
-        foreach (var s in _sessions.Values.Distinct()) s.Client.Close();
+        _shutDown = true;
+        foreach (var s in _sessions.Values.Distinct()) { s.ClosedOnPurpose = true; s.Client.Close(); }
         _sessions.Clear();
         _askpass?.Dispose();
     }

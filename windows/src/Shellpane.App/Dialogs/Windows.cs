@@ -19,6 +19,7 @@ public sealed class SyncWindow : Window
 {
     readonly AppServices _app;
     readonly Location _left, _right;
+    static readonly string[] FilterTitles = ["Changes", "Conflicts", "Unchanged", "All"];
     readonly TextBox _leftPath = new() { FontFamily = Dialogs.Mono }, _rightPath = new() { FontFamily = Dialogs.Mono };
     readonly ComboBox _direction = new() { ItemsSource = new[] { "Left → Right", "Right → Left", "Both ways" }, SelectedIndex = 0 };
     readonly ComboBox _updateBy = new() { ItemsSource = new[] { "Newer date", "Different size", "Newer date or different size", "Never (only add)" }, SelectedIndex = 0 };
@@ -34,9 +35,20 @@ public sealed class SyncWindow : Window
     readonly ProgressBar _progress = new() { IsIndeterminate = true, IsVisible = false, Height = 4, MinHeight = 4 };
     readonly Button _compare = new() { Content = "Compare" };
     readonly Button _run = new() { Content = "Sync", IsEnabled = false, Classes = { "accent" } };
+    readonly Button _stop = new() { Content = "Stop", IsVisible = false };
+    /// <summary>Which rows are listed; the other choice is always one click away.</summary>
+    readonly RadioButton[] _filters = [.. FilterTitles.Select(t => new RadioButton { Content = t, GroupName = "sync-filter", FontSize = 12 })];
+    readonly StackPanel _filterBar = new() { Orientation = Orientation.Horizontal, Spacing = 14, IsVisible = false };
+    readonly TextBlock _nothing = new TextBlock { FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, IsHitTestVisible = false }.Res(TextBlock.ForegroundProperty, "SpTextMuted");
+    List<SyncRow> _all = [];
     SyncPlan? _plan;
+    int _filter;
+    bool _loaded;
     CancellationTokenSource? _work;
     readonly Synclet? _synclet;
+
+    /// <summary>Something was synced between these two places.</summary>
+    public event Action<Location, Location>? Synced;
 
     public SyncWindow(AppServices app, Location left, string leftPath, Location right, string rightPath, Synclet? synclet)
     {
@@ -45,8 +57,8 @@ public sealed class SyncWindow : Window
         _right = right;
         _synclet = synclet;
         Title = synclet?.Name ?? "Sync Folders";
-        Width = 900;
-        Height = 680;
+        Width = 1040;
+        Height = 720;
         Icon = DialogWindow.MainIcon;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         _leftPath.Text = leftPath;
@@ -86,6 +98,7 @@ public sealed class SyncWindow : Window
             CellTemplate = new FuncDataTemplate<SyncRow>((_, _) =>
             {
                 var box = new CheckBox { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                box.Bind(IsVisibleProperty, new Binding(nameof(SyncRow.IsChange)));
                 box.Bind(ToggleButton.IsCheckedProperty, new Binding(nameof(SyncRow.Included)) { Mode = BindingMode.TwoWay });
                 box.IsCheckedChanged += (_, _) => UpdateSummarySoon();
                 return box;
@@ -93,16 +106,30 @@ public sealed class SyncWindow : Window
         });
         grid.Columns.Add(new DataGridTextColumn { Header = "Action", Binding = new Binding(nameof(SyncRow.ActionText)), IsReadOnly = true, Width = new DataGridLength(170) });
         grid.Columns.Add(new DataGridTextColumn { Header = "Item", Binding = new Binding(nameof(SyncRow.Path)), IsReadOnly = true, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-        grid.Columns.Add(new DataGridTextColumn { Header = "Why", Binding = new Binding(nameof(SyncRow.Why)), IsReadOnly = true, Width = new DataGridLength(220) });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Why", Binding = new Binding(nameof(SyncRow.Why)), IsReadOnly = true, Width = new DataGridLength(150) });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Left", Binding = new Binding(nameof(SyncRow.Left)), IsReadOnly = true, Width = new DataGridLength(230), CustomSortComparer = SyncRow.By(r => r.Item.Left) });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Right", Binding = new Binding(nameof(SyncRow.Right)), IsReadOnly = true, Width = new DataGridLength(230), CustomSortComparer = SyncRow.By(r => r.Item.Right) });
 
         _compare.Click += async (_, _) => await CompareAsync();
         _run.Click += async (_, _) => await RunAsync();
+        _stop.Click += (_, _) => _work?.Cancel();
+        foreach (var f in _filters)
+        {
+            _filterBar.Children.Add(f);
+            f.IsCheckedChanged += (_, _) =>
+            {
+                if (f.IsChecked != true) return;
+                _filter = Array.IndexOf(_filters, f);  // the one before is still ticked at this point
+                ShowRows();
+            };
+        }
         var save = new Button { Content = synclet == null ? "Save as Sync…" : "Save Changes" };
         save.Click += async (_, _) => await SaveAsync();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(save);
         buttons.Children.Add(_compare);
         buttons.Children.Add(_run);
+        buttons.Children.Add(_stop);
 
         var top = new StackPanel { Spacing = 10 };
         top.Children.Add(sides);
@@ -110,6 +137,7 @@ public sealed class SyncWindow : Window
         top.Children.Add(checks);
         top.Children.Add(Dialogs.Field("Leave out (patterns, comma-separated)", _excludes));
         top.Children.Add(_progress);
+        top.Children.Add(_filterBar);
         var bottom = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Right);
         bottom.Children.Add(buttons);
@@ -121,9 +149,20 @@ public sealed class SyncWindow : Window
         top.Margin = new Thickness(0, 0, 0, 10);
         root.Children.Add(top);
         root.Children.Add(bottom);
-        root.Children.Add(new Border { Child = grid, BorderThickness = new Thickness(1) }.Res(Border.BorderBrushProperty, "SpBorder"));
+        var list = new Grid();
+        list.Children.Add(grid);
+        list.Children.Add(_nothing);
+        _nothing.Text = "Compare the two folders\nNothing changes until you've seen the list and pressed Sync.";
+        root.Children.Add(new Border { Child = list, BorderThickness = new Thickness(1) }.Res(Border.BorderBrushProperty, "SpBorder"));
         Content = root;
-        _summary.Text = "Choose the options, then Compare to see what would change. Nothing changes until you press Sync.";
+        // Another folder or option makes what was compared out of date.
+        foreach (var box in new[] { _leftPath, _rightPath, _excludes }) box.TextChanged += (_, _) => OptionsChanged();
+        foreach (var box in new[] { _direction, _updateBy }) box.SelectionChanged += (_, _) => OptionsChanged();
+        foreach (var box in new[] { _subfolders, _hidden, _addMissing, _skipEmpty, _deleteOrphans }) box.IsCheckedChanged += (_, _) => OptionsChanged();
+        _offset.ValueChanged += (_, _) => OptionsChanged();
+        // Text boxes also say they've changed when they first show what's in them.
+        Opened += (_, _) => Dispatcher.UIThread.Post(() => _loaded = true, DispatcherPriority.Background);
+        ToolTip.SetTip(_deleteOrphans, "Two-way sync can't tell a deletion from a new file, so it never deletes.");
         _direction.SelectionChanged += (_, _) => { if (_direction.SelectedIndex == 2) _deleteOrphans.IsChecked = false; _deleteOrphans.IsEnabled = _direction.SelectedIndex != 2; };
         Closed += (_, _) => _work?.Cancel();
     }
@@ -154,35 +193,93 @@ public sealed class SyncWindow : Window
         Excludes = (_excludes.Text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
     };
 
-    async Task CompareAsync()
+    void OptionsChanged()
+    {
+        if (!_loaded || _syncing) return;
+        if (_plan == null && !_progress.IsVisible) return;
+        _work?.Cancel();
+        Clear();
+        _nothing.Text = "Compare again\nThe folders or options changed.";
+        _summary.Text = "";
+    }
+
+    void Clear()
+    {
+        _plan = null;
+        _all = [];
+        _rows.Clear();
+        _filterBar.IsVisible = false;
+        _run.IsEnabled = false;
+    }
+
+    bool _syncing;
+
+    /// <summary>The rows the chosen filter lists.</summary>
+    void ShowRows()
+    {
+        if (_plan == null) return;
+        var filter = _filter;
+        _rows.ReplaceAll(_all.Where(r => filter switch
+        {
+            0 => r.IsChange,
+            1 => r.Item.Action == SyncAction.Conflict,
+            2 => r.Item.Action == SyncAction.Same,
+            _ => true,
+        }));
+        _nothing.Text = _rows.Count > 0 ? "" : filter switch
+        {
+            0 when _plan.Conflicts == 0 => "Already in sync\nNothing to copy or delete with these options.",
+            0 => "Nothing to copy or delete: only conflicts, which are left alone.",
+            1 => "No conflicts", 2 => "Nothing is the same on both sides", _ => "Both folders are empty",
+        };
+    }
+
+    async Task CompareAsync(string? after = null)
     {
         _work?.Cancel();
         var cts = _work = new CancellationTokenSource();
-        _rows.Clear();
-        _run.IsEnabled = false;
-        _progress.IsVisible = true;
-        _summary.Text = "Comparing…";
+        Clear();
+        _nothing.Text = "";
+        _progress.IsVisible = _stop.IsVisible = true;
+        _summary.Text = after ?? "Comparing…";
         var (lp, rp, o) = (_leftPath.Text ?? "", _rightPath.Text ?? "", Options());
-        var counted = new ProgressFeed<int>(n => _summary.Text = $"Compared {n} items…");
+        var counted = new ProgressFeed<int>(n => { if (after == null) _summary.Text = $"Compared {n:N0} items…"; });
         try
         {
-            var plan = await Task.Run(() => SyncEngine.CompareAsync(_left.Ops, lp, _right.Ops, rp, o,
+            // A connection that dropped since is opened again first.
+            var (left, right) = (await _left.LiveAsync(), await _right.LiveAsync());
+            var plan = await Task.Run(() => SyncEngine.CompareAsync(left.Ops, lp, right.Ops, rp, o,
                 counted.Report, cts.Token));
             counted.Stop();
             if (cts.IsCancellationRequested) return;
             _plan = plan;
-            _rows.ReplaceAll(plan.Items.Where(i => i.Action != SyncAction.Same).Select(i => new SyncRow(i)));
+            _all = plan.Items.Select(i => new SyncRow(i)).ToList();
+            for (var i = 0; i < _filters.Length; i++)
+            {
+                var count = i switch { 0 => _all.Count(r => r.IsChange), 1 => plan.Conflicts, 2 => plan.Same, _ => _all.Count };
+                _filters[i].Content = $"{FilterTitles[i]} ({count:N0})";
+            }
+            _filterBar.IsVisible = true;
+            _filters[!plan.HasChanges && plan.Conflicts > 0 ? 1 : 0].IsChecked = true;
+            ShowRows();
             UpdateSummary();
+            if (after != null) _summary.Text = after;
         }
-        catch (Exception e) when (!cts.IsCancellationRequested)
+        catch (Exception) when (cts.IsCancellationRequested)
         {
             counted.Stop();
-            _summary.Text = e.Message;
+            if (_work == cts) { _nothing.Text = "Stopped\nCompare to start again."; _summary.Text = ""; }
+        }
+        catch (Exception e)
+        {
+            counted.Stop();
+            _summary.Text = "";
+            _nothing.Text = "Couldn't compare\n" + e.Message;
         }
         finally
         {
             counted.Stop();
-            _progress.IsVisible = false;
+            if (_work == cts) _progress.IsVisible = _stop.IsVisible = false;
         }
     }
 
@@ -199,12 +296,13 @@ public sealed class SyncWindow : Window
     void UpdateSummary()
     {
         if (_plan == null) return;
-        foreach (var r in _rows) r.Item.Included = r.Included;
+        foreach (var r in _all) r.Item.Included = r.Included;
         var p = _plan;
         _summary.Text = !p.HasChanges && p.Conflicts == 0
             ? $"The folders already match ({p.Same} item{(p.Same == 1 ? "" : "s")} the same)."
-            : $"{p.Adds} to add, {p.Updates} to update, {p.Deletes} to delete, {p.Conflicts} conflict{(p.Conflicts == 1 ? "" : "s")} (unticked) · {Format.Size(p.Bytes)} to copy";
+            : $"{p.Adds} to add, {p.Updates} to update, {p.Deletes} to delete, {p.Conflicts} conflict{(p.Conflicts == 1 ? "" : "s")} (left alone) · {Format.Size(p.Bytes)} to copy";
         _run.IsEnabled = p.HasChanges;
+        _run.Content = p.Deletes > 0 ? $"Sync and Delete {p.Deletes}" : "Sync";
     }
 
     async Task RunAsync()
@@ -215,22 +313,41 @@ public sealed class SyncWindow : Window
                 "The sync deletes items that aren't in the source. Deleting on a server can't be undone.", "Sync and Delete", danger: true))
             return;
         var cts = _work = new CancellationTokenSource();
+        _syncing = true;
         _run.IsEnabled = _compare.IsEnabled = false;
-        _progress.IsVisible = true;
+        _progress.IsVisible = _stop.IsVisible = true;
         var (lp, rp, plan) = (_leftPath.Text ?? "", _rightPath.Text ?? "", _plan);
         var step = new ProgressFeed<(int Done, int Total, string Current)>(s => _summary.Text = $"{s.Done} of {s.Total} · {s.Current}");
-        var result = await Task.Run(() => SyncEngine.ExecuteAsync(plan, _left.Ops, lp, _right.Ops, rp, _app.ParallelTransfers,
-            (done, total, current) => step.Report((done, total, current)), cts.Token));
-        step.Stop();
-        _progress.IsVisible = false;
-        _compare.IsEnabled = true;
+        SyncResult result;
+        Location left, right;
+        try
+        {
+            (left, right) = (await _left.LiveAsync(), await _right.LiveAsync());
+            result = await Task.Run(() => SyncEngine.ExecuteAsync(plan, left.Ops, lp, right.Ops, rp, _app.ParallelTransfers,
+                (done, total, current) => step.Report((done, total, current)), cts.Token));
+        }
+        catch (Exception e)
+        {
+            _run.IsEnabled = true;
+            _summary.Text = e.Message;
+            return;
+        }
+        finally
+        {
+            step.Stop();
+            _syncing = false;
+            _progress.IsVisible = _stop.IsVisible = false;
+            _compare.IsEnabled = true;
+        }
         var fav = (_right as Location.Remote)?.Session.FavoriteId ?? (_left as Location.Remote)?.Session.FavoriteId;
         _app.Log.Record(LogOperation.Sync, $"{lp} ⇄ {rp}", result.Failures.Count == 0 ? LogResult.Ok : LogResult.Failed,
             $"{result.Done} done, {result.Failures.Count} failed", fav);
-        _summary.Text = result.Failures.Count == 0 ? $"Done: {result.Done} change{(result.Done == 1 ? "" : "s")}." : $"{result.Failures.Count} items failed.";
+        Synced?.Invoke(left, right);
+        var said = (cts.IsCancellationRequested ? "Stopped: " : "Done: ") + $"{result.Done} change{(result.Done == 1 ? "" : "s")}" + (result.Failures.Count == 0 ? "." : $", {result.Failures.Count} failed.");
+        _summary.Text = said;
         if (result.Failures.Count > 0)
             await Dialogs.InformAsync("Some items weren't synced", result.Failures[0].Message, string.Join("\n", result.Failures.Select(f => $"{f.Path}: {f.Message}")));
-        await CompareAsync();
+        if (IsVisible) await CompareAsync(said);
     }
 
     async Task SaveAsync()
@@ -257,6 +374,14 @@ public sealed class SyncWindow : Window
     {
         public SyncItem Item { get; } = item;
         public bool Included { get; set; } = item.Included;
+        public bool IsChange => Item.IsChange;
+        public string Left => Describe(Item.Left);
+        public string Right => Describe(Item.Right);
+        static string Describe(Shellpane.Core.Sftp.FileAttributes? a) => a == null ? "–" : a.FileType == Shellpane.Core.Sftp.FileType.Directory ? "folder"
+            : $"{Format.Size(a.Size ?? 0)}, {Format.ExplorerDate(a.ModificationDate)}";
+        /// <summary>By date, rather than by how it's written.</summary>
+        public static System.Collections.IComparer By(Func<SyncRow, Shellpane.Core.Sftp.FileAttributes?> side) =>
+            Comparer<object>.Create((a, b) => (side((SyncRow)a)?.ModificationTime ?? 0).CompareTo(side((SyncRow)b)?.ModificationTime ?? 0));
         public string Path => Item.RelativePath + (Item.IsDirectory ? "/" : "");
         public string Why => Item.ConflictReason ?? Item.Reason;
         public string ActionText => Item.Action switch

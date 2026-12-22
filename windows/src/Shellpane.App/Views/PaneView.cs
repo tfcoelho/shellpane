@@ -15,6 +15,7 @@ using Shellpane.App.Services;
 using Shellpane.App.Theme;
 using Shellpane.Core;
 using Shellpane.Core.Sftp;
+using Shellpane.Core.Ssh;
 using Shellpane.Core.Storage;
 using Shellpane.Core.Transfer;
 
@@ -26,11 +27,23 @@ public interface IPaneHost
     AppServices App { get; }
     /// <summary>Where F5 and F6 send things: the pane the person used before this one, else the next one.</summary>
     PaneView? OtherPane(PaneView from);
+    /// <summary>The other pane, when there's exactly one.</summary>
+    PaneView? OnlyOtherPane(PaneView from);
+    /// <summary>What's selected in a pane changed.</summary>
+    void SelectionChanged(PaneView pane);
     void PaneActivated(PaneView pane);
     void ClosePane(PaneView pane);
     void Split(PaneView pane, Edge edge);
     void ShowSync(PaneView pane);
     void ShowInfo(PaneView pane, FileRow row);
+    /// <summary>Dims the window and lets the person pick a pane or tab that <paramref name="request"/> allows; null when they don't.</summary>
+    Task<PickedPlace?> PickPlaceAsync(PaneView from, PickRequest request);
+    /// <summary>A pane (or one of its tabs) is being dragged somewhere else in the window.</summary>
+    void BeginMove(PaneView pane, PaneTab? tab, PointerEventArgs e);
+    /// <summary>A pane shows something else now, for remembering between launches and for what follows the active pane.</summary>
+    void PaneChanged(PaneView pane);
+    /// <summary>A server's connection was opened again: every pane on the old one moves to the new one.</summary>
+    void Reconnected(RemoteSession old, RemoteSession fresh);
     /// <summary>Opens a favorite folder in the active pane (connecting first if it's on a server).</summary>
     Task OpenBookmarkAsync(Bookmark bookmark, bool newTab = false);
 }
@@ -53,12 +66,17 @@ public sealed class PaneTab
     public Stack<Visit> Forward { get; } = new();
     public string Filter { get; set; } = "";
     public string? SelectedName { get; set; }
+    /// <summary>Folders opened in place in the list (▸), with what's in them.</summary>
+    public Dictionary<string, List<FileEntry>> Open { get; set; } = new();
+    /// <summary>Brought back from the last launch: a folder that has gone since then becomes the home folder.</summary>
+    public bool Restored { get; set; }
 
     public string Title
     {
         get
         {
             var name = Location.Ops.LastComponent(Path);
+            if (Location is Location.Start) return "New Pane";
             if (Path.Length == 0) name = "This PC";
             else if (Location is Location.Remote r && Path == r.Session.Home) name = "~";
             return Location is Location.Remote rr ? $"{rr.Session.Label}: {name}" : name;
@@ -76,7 +94,7 @@ public static class FileClipboard
     public static HashSet<string>? SystemPaths { get; set; }
 }
 
-public sealed class PaneView : UserControl
+public sealed partial class PaneView : UserControl
 {
     readonly IPaneHost _host;
     readonly List<PaneTab> _tabs = [];
@@ -104,7 +122,7 @@ public sealed class PaneView : UserControl
     readonly TextBlock _overlayText = new() { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 360 };
     readonly Button _overlayButton = new() { HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false };
     readonly Button _backButton, _forwardButton, _upButton;
-    readonly Button _starButton;
+    readonly Button _starButton, _copyPathButton;
     readonly Border _frame = new() { BorderThickness = new Thickness(1) };
     DataGridColumn? _kindColumn, _permissionsColumn, _folderColumn;
     /// <summary>File Explorer's search box: this folder and every folder below it.</summary>
@@ -124,12 +142,19 @@ public sealed class PaneView : UserControl
         public string? Problem { get; set; }
     }
 
-    public PaneView(IPaneHost host, Location location, string path)
+    public PaneView(IPaneHost host, Location location, string path) : this(host, [new PaneTab(location, path)]) { }
+
+    /// <summary>A pane with these tabs: remembered from last time, or dragged out of another pane.</summary>
+    public PaneView(IPaneHost host, IEnumerable<PaneTab> tabs, int current = 0, ViewMode view = ViewMode.List, double? zoom = null)
     {
         _host = host;
         Id = Guid.NewGuid();
         Focusable = true;
-        _tabs.Add(new PaneTab(location, path));
+        _tabs.AddRange(tabs);
+        _current = Math.Clamp(current, 0, _tabs.Count - 1);
+        _viewMode = view;
+        _zoom = zoom ?? App.Settings.Get("zoom", 1.0);
+        Zoom.SetFactor(this, _zoom);
 
         _grid = BuildGrid();
         _backButton = Icons.Button(Icons.Back, "Back (Alt+Left arrow)", () => _ = GoBackAsync());
@@ -143,7 +168,7 @@ public sealed class PaneView : UserControl
         {
             if (e.Key == Key.Enter) { _findDelay?.Stop(); _ = RunSearchAsync(_findBox.Text ?? ""); e.Handled = true; }
             if (e.Key == Key.Escape) { ExitSearch(); e.Handled = true; }
-            if (e.Key == Key.Down) { _grid.Focus(); SelectIndex(0); e.Handled = true; }
+            if (e.Key == Key.Down) { FocusView(); SelectIndex(0); e.Handled = true; }
         };
         // As in Explorer, the search starts a moment after you stop typing.
         _findBox.TextChanged += (_, _) =>
@@ -163,7 +188,7 @@ public sealed class PaneView : UserControl
         _pathBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { _ = CommitPathAsync(); e.Handled = true; }
-            if (e.Key == Key.Escape) { ShowPath(); _grid.Focus(); e.Handled = true; }
+            if (e.Key == Key.Escape) { ShowPath(); FocusView(); e.Handled = true; }
         };
         _pathBox.LostFocus += (_, _) => ShowPath();
         _pathBox.GotFocus += (_, _) => _pathBox.SelectAll();
@@ -180,18 +205,23 @@ public sealed class PaneView : UserControl
             if (sv.Extent.Width > sv.Viewport.Width) sv.Offset = new Vector(sv.Extent.Width - sv.Viewport.Width, 0);
         };
         _crumbBar.Res(Border.BackgroundProperty, "SpBg");
-        _crumbBar.PointerPressed += (_, e) => { if (e.Source == _crumbBar || e.Source is ScrollViewer) EditPath(); };
+        _crumbBar.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(_crumbBar).Properties.IsLeftButtonPressed && (e.Source == _crumbBar || e.Source is ScrollViewer or Avalonia.Controls.Presenters.ScrollContentPresenter)) EditPath();
+        };
+        _crumbBar.ContextRequested += (_, e) => { PathMenu().Open(_crumbBar); e.Handled = true; };
         _filterBox.TextChanged += (_, _) => ApplyFilter();
         _filterBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { ClearFilter(); e.Handled = true; }
-            if (e.Key is Key.Enter or Key.Down) { _grid.Focus(); SelectIndex(0); e.Handled = true; }
+            if (e.Key is Key.Enter or Key.Down) { FocusView(); SelectIndex(0); e.Handled = true; }
         };
 
         var newTab = Icons.Button(Icons.Plus, "New tab (Ctrl+T)", () => NewTab(), 12);
         var splitButton = Icons.Button(Icons.Split, "New pane on the right (Ctrl+\\)", () => _host.Split(this, Edge.Right), 14);
         var closeButton = Icons.Button(Icons.Close, "Close pane", () => _host.ClosePane(this), 12);
-        var tabsRow = new DockPanel { LastChildFill = true, Margin = new Thickness(4, 2, 2, 0) };
+        var tabsRow = new DockPanel { LastChildFill = true, Margin = new Thickness(4, 2, 2, 0), Background = Brushes.Transparent };
+        WatchForMoves(tabsRow);
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         right.Children.Add(splitButton);
         right.Children.Add(closeButton);
@@ -220,6 +250,9 @@ public sealed class PaneView : UserControl
         nav.Children.Add(navLeft);
         nav.Children.Add(navRight);
         nav.Children.Add(_starButton);
+        _copyPathButton = Icons.Button(Icons.Copy, "Copy this folder's path", () => _ = CopyFolderPathAsync(), 13);
+        DockPanel.SetDock(_copyPathButton, Dock.Right);
+        nav.Children.Add(_copyPathButton);
         var address = new Grid();
         address.Children.Add(_crumbBar);
         address.Children.Add(_pathBox);
@@ -231,11 +264,17 @@ public sealed class PaneView : UserControl
         header.Children.Add(nav);
         header.Res(Panel.BackgroundProperty, "SpSurface");
 
-        var statusBar = new Border { Padding = new Thickness(8, 3), Child = _status };
+        var statusRow = new DockPanel();
+        DockPanel.SetDock(_statusRight, Dock.Right);
+        statusRow.Children.Add(_statusRight);
+        statusRow.Children.Add(_status);
+        var statusBar = new Border { Padding = new Thickness(8, 3), Child = statusRow };
+        _statusRight.Res(TextBlock.ForegroundProperty, "SpTextMuted");
         statusBar.Res(Border.BackgroundProperty, "SpSurface");
         _status.Res(TextBlock.ForegroundProperty, "SpTextMuted");
 
         var overlayStack = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        overlayStack.Children.Add(_overlayTitle);
         overlayStack.Children.Add(_overlayText);
         overlayStack.Children.Add(_overlayButton);
         _overlay.Child = overlayStack;
@@ -244,7 +283,12 @@ public sealed class PaneView : UserControl
 
         var body = new Grid();
         body.Children.Add(_grid);
+        body.Children.Add(_viewHost);
+        body.Children.Add(_note);
+        body.Children.Add(_startHost);
         body.Children.Add(_overlay);
+        _note.Res(TextBlock.ForegroundProperty, "SpTextMuted");
+        _startHost.Res(Border.BackgroundProperty, "SpBg");
 
         var root = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
@@ -266,6 +310,9 @@ public sealed class PaneView : UserControl
         AttachedToVisualTree += (_, _) => { App.SavedItemsChanged += UpdateStar; UpdateStar(); };
         DetachedFromVisualTree += (_, _) => App.SavedItemsChanged -= UpdateStar;
 
+        AddHandler(PointerWheelChangedEvent, OnWheelZoom, RoutingStrategies.Tunnel);
+        ApplyZoom();
+        ApplyViewMode();
         RenderTabs();
         _ = ReloadAsync();
     }
@@ -277,6 +324,8 @@ public sealed class PaneView : UserControl
     public string CurrentPath => Tab.Path;
     public IReadOnlyList<FileRow> Rows => _rows;
     public DataGrid Grid => _grid;
+    /// <summary>No folder open yet: servers, folders and places to open.</summary>
+    public bool IsStartPage => Location is Location.Start;
     public bool IsThisPCRoot => Location is Location.Local && CurrentPath.Length == 0 && OperatingSystem.IsWindows();
 
     /// <summary>Highlights the pane that keyboard commands go to.</summary>
@@ -288,8 +337,8 @@ public sealed class PaneView : UserControl
 
     public void FocusList()
     {
-        _grid.Focus();
-        if (_grid.SelectedItem == null && _rows.Count > 0) SelectIndex(0);
+        FocusView();
+        if (_viewMode != ViewMode.Columns && _grid.SelectedItem == null && _rows.Count > 0) SelectIndex(0);
     }
 
     // The list
@@ -347,12 +396,12 @@ public sealed class PaneView : UserControl
         {
             if (e.Source is Visual v && v.FindAncestorOfType<DataGridRow>() != null) _ = OpenSelectionAsync();
         };
-        grid.SelectionChanged += (_, _) => UpdateStatus();
-        grid.ContextRequested += (_, e) => ShowContextMenu(e);
+        grid.SelectionChanged += (_, _) => SelectionMoved();
+        grid.ContextRequested += (_, e) => ShowContextMenu(e, (e.Source as Visual)?.FindAncestorOfType<DataGridRow>()?.DataContext as FileRow, grid, r => _grid.SelectedItem = r);
         grid.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed && e.Source is Visual v && v.FindAncestorOfType<DataGridRow>() != null)
-                _dragStart = e.GetPosition(grid);
+                _dragStart = e.GetPosition(this);
             else _dragStart = null;
         }, RoutingStrategies.Tunnel);
         grid.AddHandler(PointerMovedEvent, OnPointerMoved, RoutingStrategies.Tunnel);
@@ -367,9 +416,9 @@ public sealed class PaneView : UserControl
         {
             var t = new TextBlock
             {
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0), FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0),
                 TextAlignment = right ? TextAlignment.Right : TextAlignment.Left, TextTrimming = TextTrimming.CharacterEllipsis,
-            };
+            }.Zoomed(12);
             if (mono) t.FontFamily = Dialogs.Dialogs.Mono;
             t.DataContextChanged += (_, _) => t.Text = t.DataContext is FileRow r ? text(r) : "";
             t.Res(TextBlock.ForegroundProperty, "SpTextMuted");
@@ -388,7 +437,7 @@ public sealed class PaneView : UserControl
         i = Math.Clamp(i, 0, _rows.Count - 1);
         var row = ViewRows().ElementAtOrDefault(i) ?? _rows[i];
         _grid.SelectedItem = row;
-        _grid.ScrollIntoView(row, null);
+        Reveal(row);
     }
 
     /// <summary>Rows in the order the grid shows them (it may be sorted by a column).</summary>
@@ -398,7 +447,11 @@ public sealed class PaneView : UserControl
         return _rows.ToList();
     }
 
-    public List<FileRow> SelectedRows() => _grid.SelectedItems.OfType<FileRow>().ToList();
+    public List<FileRow> SelectedRows() => _viewMode == ViewMode.Columns && _columns != null && !IsSearching
+        ? _columns.Selected : _grid.SelectedItems.OfType<FileRow>().ToList();
+
+    /// <summary>The item a command on one item acts on.</summary>
+    public FileRow? CurrentRow => _viewMode == ViewMode.Columns && _columns != null && !IsSearching ? _columns.Selected.LastOrDefault() : _grid.SelectedItem as FileRow;
 
     /// <summary>What a command acts on: the marked items, or else the selection.</summary>
     public List<FileEntry> Targets()
@@ -413,117 +466,20 @@ public sealed class PaneView : UserControl
     public Task NavigateAsync(Location location, string path, bool remember = true)
     {
         var tab = Tab;
-        if (remember && (tab.Location != location || tab.Path != path))
+        var moved = tab.Location != location || tab.Path != path;
+        if (remember && moved)
         {
-            tab.Back.Push(new Visit(tab.Location, tab.Path));
+            if (tab.Location is not Location.Start) tab.Back.Push(new Visit(tab.Location, tab.Path));  // there's no way back to an empty pane
             tab.Forward.Clear();
         }
+        if (moved) tab.Open = new();
+        tab.Restored = false;
         tab.SelectedName = null;
         tab.Location = location;
         tab.Path = path;
         EndSearch();
         ClearFilter(reload: false);
         return ReloadAsync();
-    }
-
-    public async Task ReloadAsync()
-    {
-        _loading?.Cancel();
-        var cts = _loading = new CancellationTokenSource();
-        var tab = Tab;
-        var keep = SelectedRows().Select(r => r.Name).ToHashSet();
-        if (tab.SelectedName != null) keep.Add(tab.SelectedName);
-        RenderTabs();
-        ShowPath();
-        UpdateNavButtons();
-        if (_search is { } search)
-        {
-            // Reloading search results (after a rename, delete or copy) searches again.
-            await RunSearchAsync(search.Query);
-            return;
-        }
-        if (tab.Location is Location.Remote dead && !dead.Session.IsAlive)
-        {
-            ShowDisconnected(dead.Session);
-            return;
-        }
-        try
-        {
-            var renamed = false;
-            var entries = await ((_firstListed ? null : Warmup.Listing(tab.Location, tab.Path)) ?? Task.Run(async () =>
-            {
-                // All that can be done before the UI thread is needed: read, sort, and ask Windows for icons and type names.
-                var listed = await tab.Location.Ops.ListAsync(tab.Path);
-                if (cts.IsCancellationRequested) return listed;
-                if (!tab.Location.IsRemote) renamed = DriveNames.Learn(tab.Path);
-                listed.Sort(RowComparer.Listed);
-                await ShellIcons.PrepareAsync(listed);
-                return listed;
-            }));
-            if (cts.IsCancellationRequested) return;
-            _all = entries;
-            if (renamed) RenderCrumbs();  // the drive's name is known now
-            HideOverlay();
-            if (!_firstListed) StartupTrace.Mark($"pane listed {entries.Count} items in {tab.Path}");
-            Fill(keep);
-            if (!_firstListed) { StartupTrace.Mark("pane filled"); _firstListed = true; }
-        }
-        catch (Exception e) when (!cts.IsCancellationRequested)
-        {
-            _all = [];
-            _rows.Clear();
-            if (e is SftpConnectionClosedException && tab.Location is Location.Remote r) ShowDisconnected(r.Session);
-            else ShowOverlay(e.Message);
-        }
-        UpdateStatus();
-    }
-
-    void Fill(ICollection<string>? keepSelected = null)
-    {
-        var showHidden = App.ShowHidden;
-        var filter = Tab.Filter;
-        var isDrives = IsThisPCRoot;
-        var order = _search != null ? RowComparer.ByFolder : RowComparer.ByName;
-        // Entries come sorted from the background, so usually there's nothing left to sort here.
-        var rows = _all.Where(e => _search != null || showHidden || !e.IsHidden || isDrives)
-                       .Where(e => filter.Length == 0 || e.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase))
-                       .Select(e => MakeRow(e, isDrives))
-                       .ToList();
-        for (var i = 1; i < rows.Count; i++)
-        {
-            if (order.Compare(rows[i - 1], rows[i]) <= 0) continue;
-            rows = rows.OrderBy(r => r, Comparer<FileRow>.Create((a, b) => order.Compare(a, b))).ToList();
-            break;
-        }
-        _filling = true;  // one status update at the end, not one per row selected
-        try
-        {
-            _rows.ReplaceAll(rows);
-            if (keepSelected is { Count: > 0 })
-            {
-                var again = _rows.Where(r => keepSelected.Contains(r.Name)).ToList();
-                if (again.Count > 0)
-                {
-                    _grid.SelectedItems.Clear();
-                    foreach (var r in again) _grid.SelectedItems.Add(r);
-                    _grid.ScrollIntoView(again[0], null);
-                }
-            }
-        }
-        finally { _filling = false; }
-        UpdateStatus();
-    }
-
-    bool _filling;
-
-    FileRow MakeRow(FileEntry e, bool isDrive = false)
-    {
-        var folder = _search != null && _search.Folders.TryGetValue(e.Path, out var f) ? f : "";
-        if (_search != null)
-        {
-            folder = folder.Length == 0 ? "(here)" : Location.IsRemote ? folder : folder.Replace('/', Path.DirectorySeparatorChar);
-        }
-        return new FileRow(e, isDrive, Location.IsRemote) { Folder = folder };
     }
 
     // Find (Ctrl+F): files and folders by name, here and in every folder below, shown in this pane.
@@ -633,7 +589,7 @@ public sealed class PaneView : UserControl
     {
         var had = _search != null;
         EndSearch();
-        if (!keepFocus) _grid.Focus();
+        if (!keepFocus) FocusView();
         if (had) _ = ReloadAsync();
     }
 
@@ -654,56 +610,6 @@ public sealed class PaneView : UserControl
         FocusList();
     }
 
-    void ShowOverlay(string text, string? button = null, Action? action = null)
-    {
-        _overlayText.Text = text;
-        _overlayButton.IsVisible = button != null;
-        _overlayButton.Content = button;
-        _overlayButton.Click -= OverlayClick;
-        _overlayAction = action;
-        _overlayButton.Click += OverlayClick;
-        _overlay.IsVisible = true;
-    }
-
-    Action? _overlayAction;
-    void OverlayClick(object? s, RoutedEventArgs e) => _overlayAction?.Invoke();
-
-    void HideOverlay() => _overlay.IsVisible = false;
-
-    void ShowDisconnected(RemoteSession session)
-    {
-        var why = Shellpane.Core.Ssh.SshConnection.FailureFor(session.Client, session.Target.Host).Message;
-        ShowOverlay($"The connection to {session.Label} closed.\n{why}", "Reconnect", () => _ = ReconnectAsync(session));
-    }
-
-    public void ShowConnecting(string label) => ShowOverlay($"Connecting to {label}…");
-    public void ClearConnecting() { if (_overlayText.Text?.StartsWith("Connecting") == true) HideOverlay(); }
-
-    async Task ReconnectAsync(RemoteSession session)
-    {
-        if (session.Reopen == null) return;
-        ShowConnecting(session.Label);
-        try
-        {
-            var fresh = await session.Reopen();
-            foreach (var t in _tabs.Where(t => t.Location is Location.Remote r && r.Session == session)) t.Location = new Location.Remote(fresh);
-            await ReloadAsync();
-        }
-        catch (Exception e)
-        {
-            ShowDisconnected(session);
-            await ConnectionManager.ShowFailureAsync(session.Label, e);
-        }
-    }
-
-    /// <summary>Panes on a session that was replaced (reconnected elsewhere) move to the new one.</summary>
-    public void Rebind(RemoteSession old, RemoteSession fresh)
-    {
-        foreach (var t in _tabs.Where(t => t.Location is Location.Remote r && r.Session == old)) t.Location = new Location.Remote(fresh);
-    }
-
-    public bool Shows(RemoteSession s) => _tabs.Any(t => t.Location is Location.Remote r && r.Session == s);
-
     /// <summary>Kind on this PC, permissions on a server; both only when the pane has room.</summary>
     void UpdateColumns()
     {
@@ -721,23 +627,11 @@ public sealed class PaneView : UserControl
         UpdateColumns();
     }
 
-    void ShowPath()
-    {
-        UpdateColumns();
-        _pathBox.IsVisible = false;
-        _crumbBar.IsVisible = true;
-        _pathBox.Text = IsThisPCRoot ? "This PC" : CurrentPath;
-        _colourBar.Res(Border.BackgroundProperty, Location is Location.Remote r ? Palette.ConnectionKey(r.Session.Colour) : "SpSurface");
-        var folderName = IsThisPCRoot ? "This PC" : Location.Ops.LastComponent(CurrentPath);
-        _findBox.Watermark = $"Search {(string.IsNullOrEmpty(folderName) || folderName == "/" ? Location.Title : folderName)}";
-        ToolTip.SetTip(_crumbBar, Location is Location.Remote rr ? $"{rr.Session.Target.DisplayName}:{CurrentPath}" : (IsThisPCRoot ? "This PC" : CurrentPath));
-        RenderCrumbs();
-    }
-
     /// <summary>The address bar's parts, as in Explorer: "This PC › C: › Users › me", or "server › / › var › www".</summary>
     internal List<(string Label, string Path)> Crumbs()
     {
         var parts = new List<(string, string)>();
+        if (IsStartPage) return parts;
         if (Location is Location.Remote r)
         {
             parts.Add((r.Session.Label, r.Session.Home));
@@ -769,6 +663,8 @@ public sealed class PaneView : UserControl
     {
         _crumbs.Children.Clear();
         var parts = Crumbs();
+        if (parts.Count == 0) _crumbs.Children.Add(new TextBlock { Text = "Type a path, or pick a place below", FontSize = 12.5, Margin = new Thickness(6, 3), IsHitTestVisible = false }.Res(TextBlock.ForegroundProperty, "SpTextMuted"));
+        if (Location is Location.Remote on) _crumbs.Children.Add(Icons.Make(Icons.ForName(on.Session.Icon, Icons.Server), 13, Palette.ConnectionKey(on.Session.Colour)));
         for (var i = 0; i < parts.Count; i++)
         {
             var (label, path) = parts[i];
@@ -809,61 +705,6 @@ public sealed class PaneView : UserControl
         ToolTip.SetTip(_starButton, isFavorite ? "Remove this folder from Favorites (Ctrl+D)" : "Add this folder to Favorites (Ctrl+D)");
     }
 
-    void UpdateStatus()
-    {
-        if (_filling) return;
-        var count = _rows.Count;
-        var selected = _grid.SelectedItems.Count;
-        var marked = _rows.Where(r => r.IsMarked).ToList();
-        if (_search is { } s)
-        {
-            var found = $"{count} found for “{s.Query}”";
-            _status.Text = s.Running
-                ? $"Searching… {found}" + (s.Progress.Length > 0 ? $" · in {(Location.IsRemote ? s.Progress : s.Progress.Replace('/', Path.DirectorySeparatorChar))}" : "")
-                : found + (s.Summary is { } sum ? $" in {sum.FoldersSearched} folder{(sum.FoldersSearched == 1 ? "" : "s")}" +
-                    (sum.Truncated ? " (stopped at the first 5,000)" : "") +
-                    (sum.Unreadable.Count > 0 ? $" · {sum.Unreadable.Count} couldn't be read" : "") : "") + " · Esc to go back";
-            return;
-        }
-        // Explorer's status bar: "7 items    2 items selected  1.2 MB".
-        var text = $"{count} item{(count == 1 ? "" : "s")}";
-        var chosen = marked.Count > 0 ? marked : SelectedRows();
-        if (chosen.Count > 0 && !IsThisPCRoot)
-        {
-            var files = chosen.Where(r => !r.IsDirectory).ToList();
-            text += $"     {chosen.Count} item{(chosen.Count == 1 ? "" : "s")} {(marked.Count > 0 ? "marked" : "selected")}";
-            if (files.Count > 0) text += $"  {Format.Size(files.Aggregate(0UL, (a, r) => a + (r.Entry.Attributes.Size ?? 0)))}";
-        }
-        if (Tab.Filter.Length > 0) text += $" · filtered by “{Tab.Filter}”";
-        if (Location is Location.Remote r) text += $" · {r.Session.Target.DisplayName}";
-        _status.Text = text;
-    }
-
-    async Task CommitPathAsync()
-    {
-        var typed = (_pathBox.Text ?? "").Trim();
-        if (Location is Location.Remote r)
-        {
-            var path = RemotePath.Resolve(typed, CurrentPath, r.Session.Home, acceptsHostPrefix: true);
-            await NavigateAsync(Location, path);
-        }
-        else
-        {
-            if (typed is "" or "This PC") { await NavigateAsync(Location, LocalOps.Root); _grid.Focus(); return; }
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var path = typed == "~" ? home : typed.StartsWith("~/") || typed.StartsWith("~\\") ? Path.Combine(home, typed[2..])
-                : Path.IsPathRooted(typed) ? typed : Path.Combine(CurrentPath.Length == 0 ? home : CurrentPath, typed);
-            try { path = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path)); } catch { }
-            if (File.Exists(path))
-            {
-                await NavigateAsync(Location, Path.GetDirectoryName(path) ?? path);
-                Select(Path.GetFileName(path));
-            }
-            else await NavigateAsync(Location, path);
-        }
-        _grid.Focus();
-    }
-
     /// <summary>The address bar as text, selected, ready to type (Ctrl+L, Alt+D, F4, or a click beside the path).</summary>
     public void EditPath()
     {
@@ -876,10 +717,11 @@ public sealed class PaneView : UserControl
 
     public void Select(string name)
     {
-        var row = _rows.FirstOrDefault(r => r.Name == name);
+        if (_viewMode == ViewMode.Columns) _columns?.Select(name);
+        var row = _rows.FirstOrDefault(r => r.Depth == 0 && r.Name == name) ?? _rows.FirstOrDefault(r => r.Name == name);
         if (row == null) { Tab.SelectedName = name; return; }
         _grid.SelectedItem = row;
-        _grid.ScrollIntoView(row, null);
+        Reveal(row);
     }
 
     public async Task GoBackAsync()
@@ -909,12 +751,12 @@ public sealed class PaneView : UserControl
         await NavigateAsync(Location, parent);
         // Land on the folder we came from.
         var row = _rows.FirstOrDefault(r => string.Equals(r.Entry.Path.TrimEnd('\\', '/'), from.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
-        if (row != null) { _grid.SelectedItem = row; _grid.ScrollIntoView(row, null); }
+        if (row != null) { _grid.SelectedItem = row; Reveal(row); }
     }
 
     public async Task OpenSelectionAsync()
     {
-        var row = _grid.SelectedItem as FileRow;
+        var row = CurrentRow;
         if (row == null) return;
         if (row.IsDirectory || row.IsDrive)
         {
@@ -929,94 +771,6 @@ public sealed class PaneView : UserControl
             catch (Exception e) { await Dialogs.Dialogs.InformAsync($"Couldn't open “{row.Name}”", e.Message); }
         }
     }
-
-    // Tabs
-
-    public void NewTab(Location? location = null, string? path = null)
-    {
-        EndSearch();
-        _tabs.Insert(_current + 1, new PaneTab(location ?? Location, path ?? CurrentPath));
-        _current++;
-        _ = ReloadAsync();
-    }
-
-    public bool CloseTab()
-    {
-        if (_tabs.Count <= 1) return false;
-        EndSearch();
-        _tabs.RemoveAt(_current);
-        _current = Math.Min(_current, _tabs.Count - 1);
-        _ = ReloadAsync();
-        return true;
-    }
-
-    public void SwitchTab(int delta)
-    {
-        if (_tabs.Count <= 1) return;
-        Tab.SelectedName = (_grid.SelectedItem as FileRow)?.Name;
-        EndSearch();
-        _current = (_current + delta + _tabs.Count) % _tabs.Count;
-        _filterBox.Text = Tab.Filter;
-        _filterBox.IsVisible = Tab.Filter.Length > 0;
-        _ = ReloadAsync();
-    }
-
-    void RenderTabs()
-    {
-        _tabStrip.Children.Clear();
-        for (var i = 0; i < _tabs.Count; i++)
-        {
-            var index = i;
-            var t = _tabs[i];
-            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (t.Location is Location.Remote r) label.Children.Add(Icons.Dot(r.Session.Colour, 7));
-            else
-            {
-                // The folder's own icon, as on an Explorer tab.
-                var shell = t.Path.Length == 0 ? ShellIcons.ForStock(ShellIcons.Stock.ThisPC) : ShellIcons.ForLocal(t.Path, true);
-                label.Children.Add(Icons.Image(shell, Icons.Folder, 16, "SpAccentText"));
-            }
-            label.Children.Add(new TextBlock { Text = t.Title, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-            if (_tabs.Count > 1)
-            {
-                var x = Icons.Button(Icons.Close, "Close tab (Ctrl+W)", () => { _current = index; CloseTab(); }, 9);
-                x.Padding = new Thickness(2);
-                label.Children.Add(x);
-            }
-            var b = new Button
-            {
-                Content = label, Padding = new Thickness(10, 3, 6, 3), Focusable = false, CornerRadius = new CornerRadius(4, 4, 0, 0),
-                BorderThickness = new Thickness(0),
-            };
-            if (i == _current) b.Res(Button.BackgroundProperty, "SpBg"); else b.Background = Brushes.Transparent;
-            b.Click += (_, _) => GoToTab(index);
-            b.ContextRequested += (_, e) =>
-            {
-                KeyTrace.Log($"tab menu: tab {index + 1} ({t.Title})");
-                _host.PaneActivated(this);
-                var menu = TabMenu(index);
-                menu.Placement = PlacementMode.BottomEdgeAlignedLeft;
-                menu.Open(b);
-                e.Handled = true;
-            };
-            ToolTip.SetTip(b, t.Location is Location.Remote rt ? $"{rt.Session.Target.DisplayName}:{t.Path}" : (t.Path.Length == 0 ? "This PC" : t.Path));
-            _tabStrip.Children.Add(b);
-        }
-    }
-
-    void GoToTab(int index)
-    {
-        if (index == _current || index < 0 || index >= _tabs.Count) return;
-        Tab.SelectedName = (_grid.SelectedItem as FileRow)?.Name;
-        EndSearch();
-        _current = index;
-        _filterBox.Text = Tab.Filter;
-        _filterBox.IsVisible = Tab.Filter.Length > 0;
-        _ = ReloadAsync();
-    }
-
-    public int TabCount => _tabs.Count;
-    public int CurrentTabIndex => _current;
 
     static MenuItem MenuEntry(string header, Action? action, string? icon = null, string? gesture = null)
     {
@@ -1043,7 +797,7 @@ public sealed class PaneView : UserControl
             MenuEntry("Close Other Tabs", _tabs.Count > 1 ? () => CloseOtherTabs(index) : null),
             new Separator(),
             MenuEntry("Copy Path", () => _ = CopyTextAsync(tab.Location is Location.Remote r ? $"{r.Session.Target.DisplayName}:{tab.Path}" : tab.Path)),
-            MenuEntry("Open in Terminal", tab.Path.Length == 0 && !tab.Location.IsRemote ? null : () => { GoToTab(index); OpenTerminal(); }, Icons.Terminal),
+            MenuEntry("Open in Terminal", tab.Path.Length == 0 && !tab.Location.IsRemote ? null : () => { GoToTab(index); OpenTerminal(here: true); }, Icons.Terminal),
             MenuEntry("Reload", () => { GoToTab(index); _ = ReloadAsync(); }, Icons.Refresh, "Ctrl+R"),
         };
         return new ContextMenu { ItemsSource = items };
@@ -1096,15 +850,6 @@ public sealed class PaneView : UserControl
         try { return App.Favorites.All().ToDictionary(f => f.Id); } catch { return []; }
     }
 
-    void CloseOtherTabs(int keep)
-    {
-        var tab = _tabs[keep];
-        EndSearch();
-        _tabs.RemoveAll(t => t != tab);
-        _current = 0;
-        _ = ReloadAsync();
-    }
-
     async Task CopyTextAsync(string text)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb) await cb.SetTextAsync(text);
@@ -1132,7 +877,7 @@ public sealed class PaneView : UserControl
         _filterBox.IsVisible = false;
         var typing = _filterBox.IsFocused;
         if (had && reload) Fill();
-        if (typing) _grid.Focus();  // only take focus back from the filter box, never from another pane
+        if (typing) FocusView();  // only take focus back from the filter box, never from another pane
     }
 
     void ToggleMarkAndAdvance()
@@ -1144,7 +889,7 @@ public sealed class PaneView : UserControl
         var i = view.IndexOf(row);
         var next = view[Math.Min(i + 1, view.Count - 1)];
         _grid.SelectedItem = next;
-        _grid.ScrollIntoView(next, null);
+        Reveal(next);
         UpdateStatus();
     }
 
@@ -1190,14 +935,18 @@ public sealed class PaneView : UserControl
             case Key.C when ctrl: _ = CopyToClipboardAsync(cut: false); break;
             case Key.X when ctrl: _ = CopyToClipboardAsync(cut: true); break;
             case Key.V when ctrl: _ = PasteAsync(); break;
-            case Key.Home when plain: SelectIndex(0); break;
-            case Key.End when plain: SelectIndex(_rows.Count - 1); break;
+            case Key.Home when plain && _viewMode != ViewMode.Columns: SelectIndex(0); break;
+            case Key.End when plain && _viewMode != ViewMode.Columns: SelectIndex(_rows.Count - 1); break;
             case Key.Escape when plain:
                 if (ClearMarks()) break;
                 if (Tab.Filter.Length > 0) ClearFilter();
                 else if (_search != null) ExitSearch();
                 else handled = false;
                 break;
+
+            // Folders open in place in the list, as in Explorer's navigation pane: → opens one, ← closes it.
+            case Key.Right when plain && !commander: handled = StepIn(); break;
+            case Key.Left when plain && !commander: handled = StepOut(); break;
 
             // File Explorer
             case Key.Back when plain && !commander: _ = GoBackAsync(); break;
@@ -1210,9 +959,10 @@ public sealed class PaneView : UserControl
             case Key.Back when plain && commander:
             case Key.Left when plain && commander: _ = GoUpAsync(); break;
             case Key.Right when plain && commander:
-                if (_grid.SelectedItem is FileRow { IsDirectory: true } or FileRow { IsDrive: true }) _ = OpenSelectionAsync(); else handled = false;
+                if (CurrentRow is { IsDirectory: true } or { IsDrive: true }) _ = OpenSelectionAsync(); else handled = false;
                 break;
-            case Key.F3 when plain && commander: _ = ViewAsync(); break;
+            case Key.F3 when plain && commander: ToggleQuickLook(); break;
+            case Key.Space when plain && !commander: ToggleQuickLook(); break;
             case Key.F4 when plain && commander: _ = EditSelectionAsync(); break;
             case Key.F5 when plain && commander: _ = CopyToOtherPaneAsync(TransferMode.Copy); break;
             case Key.F6 when plain && commander: _ = CopyToOtherPaneAsync(TransferMode.Move); break;
@@ -1239,22 +989,16 @@ public sealed class PaneView : UserControl
     /// <summary>Type the start of a name to jump to it.</summary>
     void OnGridTextInput(object? sender, TextInputEventArgs e)
     {
-        if (e.Source is TextBox || string.IsNullOrEmpty(e.Text) || e.Text == " " || (e.Text == "/" && App.CommanderKeys)) return;
-        var now = DateTime.UtcNow;
-        _typeAhead = (now - _typeAheadAt).TotalSeconds < 1 ? _typeAhead + e.Text : e.Text;
-        _typeAheadAt = now;
-        var match = ViewRows().FirstOrDefault(r => r.Name.StartsWith(_typeAhead, StringComparison.CurrentCultureIgnoreCase));
-        if (match != null)
+        TypeAhead(e, ViewRows(), match =>
         {
             _grid.SelectedItem = match;
-            _grid.ScrollIntoView(match, null);
-        }
-        e.Handled = true;
+            Reveal(match);
+        });
     }
 
     // Commands
 
-    bool CanWrite => !IsThisPCRoot;
+    bool CanWrite => !IsThisPCRoot && !IsStartPage;
 
     bool _editRequested;
     bool _firstListed;
@@ -1262,7 +1006,9 @@ public sealed class PaneView : UserControl
     /// <summary>F2: the name becomes editable right in the list, as in Explorer.</summary>
     public void BeginRename()
     {
-        if (!CanWrite || _grid.SelectedItem is not FileRow row || row.IsDrive ) return;
+        if (!CanWrite || CurrentRow is not { } row || row.IsDrive) return;
+        if (_viewMode == ViewMode.Icons) { _icons!.BeginRename(row); return; }
+        if (_columns is { IsVisible: true }) { _ = RenameByDialogAsync(row); return; }
         try
         {
             _grid.ScrollIntoView(row, _grid.Columns[0]);
@@ -1275,6 +1021,12 @@ public sealed class PaneView : UserControl
             _editRequested = false;
             CrashGuard.Log("rename", e);
         }
+    }
+
+    async Task RenameByDialogAsync(FileRow row)
+    {
+        var name = await Dialogs.Dialogs.AskAsync("Rename", "", row.Name, "Rename", n => string.IsNullOrWhiteSpace(n) ? "" : null);
+        if (name != null) CommitRename(row, name);
     }
 
     void OnBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
@@ -1300,7 +1052,13 @@ public sealed class PaneView : UserControl
         var to = ops.Join(ops.Parent(row.Entry.Path), name);
         try
         {
-            await Task.Run(() => ops.RenameAsync(row.Entry.Path, to));
+            await Task.Run(async () =>
+            {
+                // Only the case changes: on a disk that ignores case, the file itself is what's found there.
+                var sameFile = string.Equals(to, row.Entry.Path, StringComparison.OrdinalIgnoreCase) && !ops.IsRemote;
+                if (!sameFile && await ops.LstatAsync(to) != null) throw new IOException($"There's already something named “{name}” here.");
+                await ops.RenameAsync(row.Entry.Path, to);
+            });
             App.Log.Record(LogOperation.Rename, row.Entry.Path, message: "→ " + name, favoriteId: FavoriteId);
             Tab.SelectedName = name;
             await ReloadAsync();
@@ -1331,7 +1089,7 @@ public sealed class PaneView : UserControl
             Tab.SelectedName = name;
             await ReloadAsync();
             Select(name);
-            _grid.Focus();
+            FocusView();
             BeginRename();
         }
         catch (Exception e)
@@ -1383,30 +1141,6 @@ public sealed class PaneView : UserControl
         await ReloadAsync();
         SelectIndex(index);
         if (failures.Count > 0) await Dialogs.Dialogs.InformAsync($"Couldn't delete {what}", failures[0], string.Join("\n", failures));
-    }
-
-    public async Task CopyToOtherPaneAsync(TransferMode mode)
-    {
-        var targets = Targets();
-        if (targets.Count == 0 || IsThisPCRoot) return;
-        var other = _host.OtherPane(this);
-        if (other == null)
-        {
-            await Dialogs.Dialogs.InformAsync("There's no other pane", "Open a second pane (Ctrl+\\) to copy between two places.");
-            return;
-        }
-        if (other.IsThisPCRoot)
-        {
-            await Dialogs.Dialogs.InformAsync("Pick a folder first", "The other pane shows This PC. Open a drive or folder there, then copy.");
-            return;
-        }
-        var verb = mode == TransferMode.Copy ? "Copy" : "Move";
-        var what = targets.Count == 1 ? $"“{targets[0].Name}”" : $"{targets.Count} items";
-        var where = other.Location.Ops.LastComponent(other.CurrentPath);
-        var ok = await Dialogs.Dialogs.ConfirmAsync($"{verb} {what}?", $"To “{where}” on {other.Location.Title}.", verb);
-        if (!ok) return;
-        StartTransfer(mode, targets, Location, other.Location, other.CurrentPath);
-        ClearMarks();
     }
 
     void StartTransfer(TransferMode mode, List<FileEntry> entries, Location from, Location to, string folder) =>
@@ -1464,11 +1198,6 @@ public sealed class PaneView : UserControl
             return;
         }
         if (FileClipboard.Contents is not var (from, list)) return;
-        if (from is Location.Remote r && !r.Session.IsAlive)
-        {
-            await Dialogs.Dialogs.InformAsync("Can't paste", "The server those files came from is no longer connected.");
-            return;
-        }
         var move = FileClipboard.Cut;
         StartTransfer(move ? TransferMode.Move : TransferMode.Copy, list, from, Location, CurrentPath);
         if (move) { FileClipboard.Contents = null; FileClipboard.Cut = false; }
@@ -1495,7 +1224,7 @@ public sealed class PaneView : UserControl
     /// <summary>Alt+Enter: Windows' own Properties for files on this PC; Shellpane's for server files.</summary>
     public void ShowProperties()
     {
-        var row = _grid.SelectedItem as FileRow;
+        var row = CurrentRow;
         var path = row?.Entry.Path ?? CurrentPath;
         if (!Location.IsRemote && path.Length > 0 && ShellVerbs.ShowProperties(path)) return;
         if (row != null) _host.ShowInfo(this, row);
@@ -1511,14 +1240,14 @@ public sealed class PaneView : UserControl
 
     async Task EditSelectionAsync()
     {
-        if (_grid.SelectedItem is FileRow { IsDirectory: false, IsDrive: false } row) await EditAsync(row.Entry);
+        if (CurrentRow is { IsDirectory: false, IsDrive: false } row) await EditAsync(row.Entry);
     }
 
-    async Task EditAsync(FileEntry entry)
+    async Task EditAsync(FileEntry entry, Action<string>? with = null)
     {
         if (Location is Location.Remote r)
         {
-            try { await App.Editing.EditAsync(entry, r.Session); }
+            try { await App.Editing.EditAsync(entry, r.Session, with); }
             catch (Exception e) { await Dialogs.Dialogs.InformAsync($"Couldn't open “{entry.Name}”", e.Message); }
         }
         else
@@ -1528,41 +1257,34 @@ public sealed class PaneView : UserControl
         }
     }
 
-    /// <summary>F3: a read-only look. Remote files are downloaded to a temp folder first.</summary>
-    async Task ViewAsync()
-    {
-        if (_grid.SelectedItem is not FileRow { IsDirectory: false, IsDrive: false } row) return;
-        try
-        {
-            if (Location is Location.Remote r)
-            {
-                var dir = Path.Combine(Path.GetTempPath(), "Shellpane", "view", Guid.NewGuid().ToString("N")[..8]);
-                Directory.CreateDirectory(dir);
-                var local = Path.Combine(dir, row.Name);
-                await Task.Run(() => r.Session.Client.DownloadAsync(row.Entry.Path, local));
-                File.SetAttributes(local, System.IO.FileAttributes.ReadOnly);
-                Launcher.Open(local);
-            }
-            else Launcher.Open(row.Entry.Path);
-        }
-        catch (Exception e) { await Dialogs.Dialogs.InformAsync($"Couldn't open “{row.Name}”", e.Message); }
-    }
+    /// <summary>The folder a terminal opens in: the selected one, or the one you're in.</summary>
+    internal string TerminalFolder(bool here) => !here && SelectedRows() is [{ IsDirectory: true } or { IsDrive: true }] rows ? rows[0].Entry.Path : CurrentPath;
 
-    public void OpenTerminal()
+    /// <param name="chosen">Which terminal; null is the one in Options.</param>
+    /// <param name="here">The folder you're in, whatever is selected.</param>
+    public void OpenTerminal(Launcher.Terminal? chosen = null, bool here = false)
     {
-        var terminal = Launcher.Parse(App.Settings.Get<string?>("windows_terminal", null));
+        var terminal = chosen ?? Launcher.Parse(App.Settings.Get<string?>("windows_terminal", null));
+        var folder = TerminalFolder(here);
         try
         {
             if (Location is Location.Remote r)
-                Launcher.OpenRemoteTerminal(r.Session.Target, CurrentPath, App.SshConfigFile, terminal, r.Session.Label);
-            else Launcher.OpenLocalTerminal(CurrentPath, terminal);
+                Launcher.OpenRemoteTerminal(r.Session.Target, folder, App.SshConfigFile, terminal, r.Session.Label);
+            else Launcher.OpenLocalTerminal(folder, terminal);
         }
         catch (Exception e) { _ = Dialogs.Dialogs.InformAsync("Couldn't open a terminal", e.Message); }
     }
 
-    static Place PlaceOf(Location location) => location is Location.Remote r
-        ? (r.Session.FavoriteId is string id ? new Place.Server(id) : new Place.Alias(r.Session.Target.Host))
-        : Place.ThisPC;
+    /// <summary>How a favorite remembers this place, so it can be opened again: a saved server, or a plain host for ssh.</summary>
+    Place PlaceOf(Location location)
+    {
+        if (location is not Location.Remote { Session: var session }) return Place.ThisPC;
+        if (session.FavoriteId is string id) return new Place.Server(id);
+        if (App.Favorites.All().FirstOrDefault(f => f.Target == session.Target) is { } saved) return new Place.Server(saved.Id);
+        // An address with a user or port of its own can't be found again by its host alone.
+        if (session.Target == new SshTarget(session.Target.Host)) return new Place.Alias(session.Target.Host);
+        throw new ValidationException($"Save {session.Target.DisplayName} as a server first (+ beside Servers), so Shellpane knows how to get back to it.");
+    }
 
     Bookmark? FindBookmark(PaneTab tab)
     {
@@ -1578,8 +1300,12 @@ public sealed class PaneView : UserControl
         tab ??= Tab;
         try
         {
-            if (FindBookmark(tab) is Bookmark b) App.Bookmarks.Delete(b.Id);
-            else App.Bookmarks.Add(PlaceOf(tab.Location), tab.Path, tab.Path.Length == 0 && !tab.Location.IsRemote ? "This PC" : null);
+            if (FindBookmark(tab) is Bookmark b) { App.Bookmarks.Delete(b.Id); Say($"Removed “{b.Name}” from Favorites"); }
+            else
+            {
+                App.Bookmarks.Add(PlaceOf(tab.Location), tab.Path, tab.Path.Length == 0 && !tab.Location.IsRemote ? "This PC" : null);
+                Say($"Added “{tab.Title}” to Favorites");
+            }
             App.NotifySavedItemsChanged();
         }
         catch (Exception e) { await Dialogs.Dialogs.InformAsync("Couldn't change Favorites", e.Message); }
@@ -1588,30 +1314,50 @@ public sealed class PaneView : UserControl
     public void ToggleHidden()
     {
         App.ShowHidden = !App.ShowHidden;
-        Fill(SelectedRows().Select(r => r.Name).ToList());
+        _ = RefreshHiddenAsync();
     }
 
-    public void RefreshHidden() => Fill(SelectedRows().Select(r => r.Name).ToList());
+    public void RefreshHidden() => _ = RefreshHiddenAsync();
 
-    void ShowContextMenu(ContextRequestedEventArgs e)
+    Task RefreshHiddenAsync()
     {
+        if (IsStartPage) return Task.CompletedTask;
+        Fill(SelectedRows().Select(r => r.Entry.Path).ToHashSet());
+        _columns?.Refresh();
+        return Task.CompletedTask;
+    }
+
+    internal void ShowContextMenu(ContextRequestedEventArgs e, FileRow? clicked, Control at, Action<FileRow> select)
+    {
+        if (IsStartPage) return;
         // Right-clicking a row that isn't selected selects it, as in Explorer.
-        if (e.Source is Visual v && v.FindAncestorOfType<DataGridRow>()?.DataContext is FileRow clicked && !_grid.SelectedItems.Contains(clicked))
-            _grid.SelectedItem = clicked;
-        var row = _grid.SelectedItem as FileRow;
+        if (clicked != null && !SelectedRows().Contains(clicked)) select(clicked);
+        var row = CurrentRow;
         var hasTargets = Targets().Count > 0;
         var local = !Location.IsRemote;
         var file = row is { IsDirectory: false, IsDrive: false };
         var items = new List<Control>();
         void Add(string header, Action? action, string? icon = null, string? gesture = null) => items.Add(MenuEntry(header, action, icon, gesture));
         void Sep() { if (items.Count > 0 && items[^1] is not Separator) items.Add(new Separator()); }
+        void AddTerminals(bool can)
+        {
+            Add("Open in Terminal", can ? () => OpenTerminal() : null, Icons.Terminal);
+            if (!can) return;
+            var each = Launcher.Installed.Select(t => MenuEntry(Launcher.Title(t), () => OpenTerminal(t))).ToList();
+            if (each.Count > 1) items.Add(new MenuItem { Header = "Open in", ItemsSource = each });
+        }
         if (row != null)
         {
             Add("Open", () => _ = OpenSelectionAsync(), null, "Enter");
             if (row.IsDirectory || row.IsDrive) Add("Open in new tab", () => NewTab(Location, row.Entry.Path));
             if (file && local) Add("Open with…", () => { try { ShellVerbs.OpenWith(row.Entry.Path); } catch (Exception ex) { _ = Dialogs.Dialogs.InformAsync("Couldn't open it", ex.Message); } });
-            if (file && !local) Add("Edit (saves back to the server)", () => _ = EditSelectionAsync(), Icons.Rename);
+            if (file && !local)
+            {
+                Add("Edit (saves back to the server)", () => _ = EditSelectionAsync(), Icons.Rename);
+                Add("Edit with…", () => _ = EditAsync(row.Entry, ShellVerbs.OpenWith));
+            }
             if (_search != null) Add("Open file location", () => _ = ShowInFolderAsync(row.Entry), Icons.Folder);
+            if (file) Add("Quick Look", ToggleQuickLook, Icons.View, App.CommanderKeys ? "F3" : "Space");
             Sep();
             Add("Cut", hasTargets && CanWrite ? () => _ = CopyToClipboardAsync(cut: true) : null, Icons.Cut, "Ctrl+X");
             Add("Copy", hasTargets ? () => _ = CopyToClipboardAsync(cut: false) : null, Icons.Copy, "Ctrl+C");
@@ -1619,15 +1365,15 @@ public sealed class PaneView : UserControl
         Add("Paste", CanWrite ? () => _ = PasteAsync() : null, Icons.Paste, "Ctrl+V");
         if (row != null)
         {
-            Add("Copy to other pane", hasTargets && CanWrite ? () => _ = CopyToOtherPaneAsync(TransferMode.Copy) : null, Icons.Transfer, App.CommanderKeys ? "F5" : null);
-            Add("Move to other pane", hasTargets && CanWrite ? () => _ = CopyToOtherPaneAsync(TransferMode.Move) : null, null, App.CommanderKeys ? "F6" : null);
+            Add("Copy to…", hasTargets && CanWrite ? () => _ = CopyToOtherPaneAsync(TransferMode.Copy) : null, Icons.Transfer, App.CommanderKeys ? "F5" : null);
+            Add("Move to…", hasTargets && CanWrite ? () => _ = CopyToOtherPaneAsync(TransferMode.Move) : null, null, App.CommanderKeys ? "F6" : null);
             Sep();
             Add("Rename", !row.IsDrive && CanWrite ? BeginRename : null, Icons.Rename, "F2");
             Add("Delete", hasTargets && CanWrite ? () => _ = DeleteAsync() : null, Icons.Delete, "Delete");
             Sep();
             if (row.IsDirectory) Add("Add to Favorites", () => _ = AddFavoriteAsync(row.Entry.Path), Icons.Star);
             Add("Copy as path", () => _ = CopyPathAsync(), null, "Ctrl+Shift+C");
-            Add("Open in Terminal", OpenTerminal, Icons.Terminal);
+            AddTerminals(true);
             Sep();
             Add("Properties", row.IsDrive && !OperatingSystem.IsWindows() ? null : ShowProperties, Icons.Properties, "Alt+Enter");
         }
@@ -1636,11 +1382,11 @@ public sealed class PaneView : UserControl
             Add("New folder", CanWrite ? () => _ = NewFolderAsync() : null, Icons.NewFolder, "Ctrl+Shift+N");
             Add("Refresh", () => _ = ReloadAsync(), Icons.Refresh, App.CommanderKeys ? "Ctrl+R" : "F5");
             Sep();
-            Add("Open in Terminal", CanWrite ? OpenTerminal : null, Icons.Terminal);
+            AddTerminals(CanWrite);
             if (local && CanWrite) Add("Show in Explorer", () => { try { Launcher.Reveal(CurrentPath); } catch (Exception ex) { _ = Dialogs.Dialogs.InformAsync("Couldn't open Explorer", ex.Message); } }, Icons.Folder);
         }
         var menu = new ContextMenu { ItemsSource = items };
-        menu.Open(_grid);
+        menu.Open(at);
         e.Handled = true;
     }
 
@@ -1666,6 +1412,7 @@ public sealed class PaneView : UserControl
         try
         {
             App.Bookmarks.Add(PlaceOf(Location), path);
+            Say($"Added “{Location.Ops.LastComponent(path)}” to Favorites");
             App.NotifySavedItemsChanged();
         }
         catch (Exception e) { await Dialogs.Dialogs.InformAsync("Couldn't add it to Favorites", e.Message); }
@@ -1684,14 +1431,22 @@ public sealed class PaneView : UserControl
 
     async Task StartDragAsync(PointerEventArgs e)
     {
-        if (_dragStart is not Point start || !e.GetCurrentPoint(_grid).Properties.IsLeftButtonPressed) return;
-        var p = e.GetPosition(_grid);
+        if (_dragStart is not Point start || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        var p = e.GetPosition(this);
         if (Math.Abs(p.X - start.X) < 6 && Math.Abs(p.Y - start.Y) < 6) return;
         _dragStart = null;
         var entries = Targets();
         if (entries.Count == 0 || IsThisPCRoot) return;
         var key = Guid.NewGuid().ToString("N");
         Drags[key] = (this, entries);
+        if (Location is Location.Remote { Session: var session } && OperatingSystem.IsWindows() && App.DragsOut)
+        {
+            // A server's files can be dropped in Explorer and other apps too: they're fetched when they land.
+            e.Pointer.Capture(null);
+            try { new VirtualFiles(session.Ops, entries, DragFormat, key).Drag(); }
+            finally { Drags.Remove(key); }
+            return;
+        }
         var data = new DataObject();
         data.Set(DragFormat, key);
         if (!Location.IsRemote && TopLevel.GetTopLevel(this) is { } top)
@@ -1710,11 +1465,21 @@ public sealed class PaneView : UserControl
         finally { Drags.Remove(key); }
     }
 
+    /// <summary>What's being dragged, when it comes from one of Shellpane's own panes.</summary>
+    static (PaneView Pane, List<FileEntry> Entries)? Dragged(IDataObject data)
+    {
+        if (!data.Contains(DragFormat)) return null;
+        var key = data.Get(DragFormat) switch { string s => s, byte[] bytes => System.Text.Encoding.UTF8.GetString(bytes).TrimEnd('\0'), _ => "" };
+        return Drags.TryGetValue(key, out var drag) ? drag : null;
+    }
+
     (Location, string)? DropTarget(DragEventArgs e)
     {
         if (!CanWrite) return null;
         if (e.Source is Visual v && v.FindAncestorOfType<DataGridRow>()?.DataContext is FileRow { IsDirectory: true } row)
             return (Location, row.Entry.Path);
+        if (_viewMode == ViewMode.Icons && _icons?.HitTest(e.GetPosition(_icons)) is { IsDirectory: true } icon) return (Location, icon.Entry.Path);
+        if (_viewMode == ViewMode.Columns && _columns?.FolderAt(e.Source) is { Length: > 0 } column) return (Location, column);
         return (Location, CurrentPath);
     }
 
@@ -1724,7 +1489,7 @@ public sealed class PaneView : UserControl
         var files = e.Data.Contains(DataFormats.Files);
         if ((!ours && !files) || DropTarget(e) == null) { e.DragEffects = DragDropEffects.None; return; }
         e.DragEffects = e.KeyModifiers.HasFlag(KeyModifiers.Shift) && ours ? DragDropEffects.Move : DragDropEffects.Copy;
-        if (ours && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Data.Get(DragFormat) is string k && Drags.TryGetValue(k, out var d) &&
+        if (ours && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && Dragged(e.Data) is { } d &&
             d.Pane.Location.Ops.Identity == Location.Ops.Identity) e.DragEffects = DragDropEffects.Move;
     }
 
@@ -1741,7 +1506,7 @@ public sealed class PaneView : UserControl
     void Drop(DragEventArgs e)
     {
         if (DropTarget(e) is not var (to, folder)) return;
-        if (e.Data.Get(DragFormat) is string key && Drags.TryGetValue(key, out var drag))
+        if (Dragged(e.Data) is { } drag)
         {
             if (drag.Pane == this && folder == CurrentPath) return;  // dropped where it came from
             // Explorer's rule: on the same drive (or server) a drop moves, elsewhere it copies; Shift moves, Ctrl copies.

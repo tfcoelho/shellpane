@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Shellpane.App.Dialogs;
 using Shellpane.App.Services;
 using Shellpane.App.Theme;
 using Shellpane.Core.Shares;
@@ -21,7 +22,7 @@ public interface ISidebarHost
     Task OpenAliasAsync(string alias, string? path = null, bool newTab = false);
     Task OpenBookmarkAsync(Bookmark bookmark, bool newTab = false);
     Task AddActiveFolderToFavoritesAsync();
-    void EditServer(Favorite? favorite, string? alias = null);
+    void EditServer(Favorite? favorite, string? alias = null, string? group = null);
     void OpenSynclet(Synclet synclet);
     Task OpenShareAsync(NetworkShare share, bool newTab = false);
     Task MapShareAsync(string? path = null, string? letter = null);
@@ -33,10 +34,17 @@ public sealed class Sidebar : UserControl
 {
     readonly ISidebarHost _host;
     readonly StackPanel _stack = new() { Margin = new Thickness(6, 8, 6, 12) };
+    /// <summary>Where rows go: the section being filled, or the group in it.</summary>
+    StackPanel _into;
+    /// <summary>Sections and groups folded away, kept between launches.</summary>
+    readonly HashSet<string> _folded;
+    Dictionary<string, Appearance> _looks = [];
 
     public Sidebar(ISidebarHost host)
     {
         _host = host;
+        _into = _stack;
+        _folded = host.App.Settings.Get("sidebar_folded", new List<string>()).ToHashSet();
         var scroll = new ScrollViewer { Content = _stack, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Content = scroll;
         this.Res(BackgroundProperty, "SpSurface");
@@ -57,6 +65,8 @@ public sealed class Sidebar : UserControl
     public void Refresh()
     {
         _stack.Children.Clear();
+        _into = _stack;
+        _looks = SafeAppearances();
         StartupTrace.Time("sidebar: Home and Quick access", ThisPC);
         StartupTrace.Time("sidebar: Favorites", Bookmarks);
         StartupTrace.Time("sidebar: This PC drives", Drives);
@@ -72,13 +82,55 @@ public sealed class Sidebar : UserControl
     {
         var text = new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         text.Res(TextBlock.ForegroundProperty, "SpTextMuted");
-        var dock = new DockPanel { Margin = new Thickness(8, _stack.Children.Count == 0 ? 0 : 14, 2, 4) };
+        var dock = new DockPanel { Margin = new Thickness(8, _stack.Children.Count == 0 ? 0 : 14, 2, 4), Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
         if (accessory != null) { DockPanel.SetDock(accessory, Dock.Right); dock.Children.Add(accessory); }
-        dock.Children.Add(text);
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        line.Children.Add(text);
+        dock.Children.Add(line);
         _stack.Children.Add(dock);
+        _into = Folding("section:" + title, dock, line, false);
+        _stack.Children.Add(_into);
     }
 
-    Button Row(string label, string icon, string? colour, Func<bool, Task>? open, string? tip = null, bool connected = false,
+    /// <summary>What a click on <paramref name="handle"/> folds away and brings back. The ▸ shows while it's folded, or under the pointer.</summary>
+    StackPanel Folding(string key, Control handle, Panel line, bool always)
+    {
+        var body = new StackPanel { IsVisible = !_folded.Contains(key) };
+        var turn = new RotateTransform(body.IsVisible ? 90 : 0);
+        var arrow = Icons.Make(Icons.Chevron, 9, "SpTextMuted");
+        arrow.RenderTransform = turn;
+        arrow.Opacity = always || !body.IsVisible ? 1 : 0;
+        line.Children.Add(arrow);
+        handle.PointerEntered += (_, _) => arrow.Opacity = 1;
+        handle.PointerExited += (_, _) => arrow.Opacity = always || !body.IsVisible ? 1 : 0;
+        void Toggle()
+        {
+            body.IsVisible = !body.IsVisible;
+            turn.Angle = body.IsVisible ? 90 : 0;
+            if (body.IsVisible) _folded.Remove(key); else _folded.Add(key);
+            try { App.Settings.Set("sidebar_folded", _folded.ToList()); } catch { }
+        }
+        if (handle is Button b) b.Click += (_, _) => Toggle();
+        else handle.PointerPressed += (_, e) => { if (e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) Toggle(); };
+        return body;
+    }
+
+    /// <summary>A place on this PC: Windows' own icon, unless you've given it another look.</summary>
+    Button PlaceRow(string label, string icon, string path, Func<bool, Task> open, string? tip, Avalonia.Media.Imaging.Bitmap? image, double indent = 0)
+    {
+        _looks.TryGetValue(AppearanceKey.PlaceKey(path), out var look);
+        return Row(label, look?.Icon is { } chosen ? Icons.ForName(chosen, icon) : icon, look?.Colour, open, tip, indent: indent, image: look?.Icon == null ? image : null,
+            menu: () => Menu(("Open", () => _ = open(false)), ("Open in New Tab", () => _ = open(true)), ("-", null), ("Edit…", () => _ = EditAsync(Dialogs.LookForm.ForPlace(App, label, path)))));
+    }
+
+    static Task EditAsync(Dialogs.LookForm form) => form.ShowAsync<object>();
+
+    /// <summary>A connection's state, as a dot: green connected, amber connecting, red when it failed or dropped.</summary>
+    enum Dot { None, Connected, Connecting, Failed }
+
+    Dot StateOf(string key, bool connected, bool connecting) => connected ? Dot.Connected : connecting ? Dot.Connecting : App.Connections.HasFailed(key) ? Dot.Failed : Dot.None;
+
+    Button Row(string label, string icon, string? colour, Func<bool, Task>? open, string? tip = null, Dot dot = Dot.None,
                Func<ContextMenu>? menu = null, double indent = 0, string? iconKey = null, Avalonia.Media.Imaging.Bitmap? image = null)
     {
         var content = new DockPanel();
@@ -93,13 +145,13 @@ public sealed class Sidebar : UserControl
         glyph.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(glyph, Dock.Left);
         content.Children.Add(glyph);
-        if (connected)
+        if (dot != Dot.None)
         {
-            var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
-            dot.Res(Avalonia.Controls.Shapes.Shape.FillProperty, "SpSuccess");
-            ToolTip.SetTip(dot, "Connected");
-            DockPanel.SetDock(dot, Dock.Right);
-            content.Children.Add(dot);
+            var light = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
+            light.Res(Avalonia.Controls.Shapes.Shape.FillProperty, dot switch { Dot.Connected => "SpSuccess", Dot.Connecting => "SpWarning", _ => "SpDanger" });
+            ToolTip.SetTip(light, dot switch { Dot.Connected => "Connected", Dot.Connecting => "Connecting…", _ => "The last connection failed or dropped. Click to connect." });
+            DockPanel.SetDock(light, Dock.Right);
+            content.Children.Add(light);
         }
         content.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 13 });
         var b = new Button
@@ -130,7 +182,7 @@ public sealed class Sidebar : UserControl
                 if (e.InitialPressMouseButton == MouseButton.Middle) CrashGuard.Run(() => open(true), "sidebar: " + label);  // middle click: a new tab
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         }
-        _stack.Children.Add(b);
+        _into.Children.Add(b);
         return b;
     }
 
@@ -153,7 +205,7 @@ public sealed class Sidebar : UserControl
     void ThisPC()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        Row("Home", Icons.Home, null, n => _host.OpenLocalAsync(home, n), home, image: null);
+        PlaceRow("Home", Icons.Home, home, n => _host.OpenLocalAsync(home, n), home, null);
         var existing = SidebarFacts.QuickAccess().Where(q => !_facts.MissingFolders.Contains(q.Path)).ToList();
         if (existing.Count > 0)
         {
@@ -161,8 +213,7 @@ public sealed class Sidebar : UserControl
             foreach (var (name, path, icon) in existing)
             {
                 var p = path;
-                Row(name, icon, null, n => _host.OpenLocalAsync(p, n), p, image: ShellIcons.ForLocal(p, true),
-                    menu: () => Menu(("Open", () => _ = _host.OpenLocalAsync(p)), ("Open in New Tab", () => _ = _host.OpenLocalAsync(p, true))));
+                PlaceRow(name, icon, p, n => _host.OpenLocalAsync(p, n), p, ShellIcons.ForLocal(p, true));
             }
         }
     }
@@ -170,8 +221,7 @@ public sealed class Sidebar : UserControl
     void Drives()
     {
         Header("This PC");
-        Row("This PC", Icons.Computer, null, n => _host.OpenLocalAsync(LocalOps.Root, n), "Drives on this computer",
-            image: ShellIcons.ForStock(ShellIcons.Stock.ThisPC));
+        PlaceRow("This PC", Icons.Computer, LocalOps.Root, n => _host.OpenLocalAsync(LocalOps.Root, n), "Drives on this computer", ShellIcons.ForStock(ShellIcons.Stock.ThisPC));
         if (OperatingSystem.IsWindows())
         {
             foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType != DriveType.Network))  // those are under Network
@@ -186,7 +236,7 @@ public sealed class Sidebar : UserControl
                 }
                 catch { label = d.Name; }
                 var root = d.Name;
-                Row(label, Icons.Drive, null, n => _host.OpenLocalAsync(root, n), root, indent: 14, image: ShellIcons.ForLocal(root, true));
+                PlaceRow(label, Icons.Drive, root, n => _host.OpenLocalAsync(root, n), root, ShellIcons.ForLocal(root, true), indent: 14);
             }
         }
         else Row("/", Icons.Drive, null, n => _host.OpenLocalAsync("/", n), indent: 14);
@@ -238,7 +288,7 @@ public sealed class Sidebar : UserControl
                 Text = "Map a shared folder or NAS with +.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(8, 2, 8, 4),
             };
             hint.Res(TextBlock.ForegroundProperty, "SpTextMuted");
-            _stack.Children.Add(hint);
+            _into.Children.Add(hint);
             return;
         }
         foreach (var share in _facts.Shares)
@@ -254,7 +304,7 @@ public sealed class Sidebar : UserControl
             items.Add(("Copy Path", () => _ = CopyAsync(sh.RemotePath)));
             items.Add(("-", null));
             items.Add((sh.IsConnected ? "Disconnect…" : "Forget…", () => _ = _host.DisconnectShareAsync(sh)));
-            var row = Row(sh.Title, sh.IsSshfs ? Icons.Terminal : Icons.Share, null, n => _host.OpenShareAsync(sh, n), tip, sh.IsConnected,
+            var row = Row(sh.Title, sh.IsSshfs ? Icons.Terminal : Icons.Share, null, n => _host.OpenShareAsync(sh, n), tip, sh.IsConnected ? Dot.Connected : Dot.None,
                           () => Menu(items.ToArray()), iconKey: sh.IsConnected ? "SpAccentText" : "SpTextMuted",
                           image: ShellIcons.ForStock(sh.IsConnected ? ShellIcons.Stock.NetworkDrive : ShellIcons.Stock.NetworkDriveOffline));
             if (!sh.IsConnected) row.Opacity = 0.6;
@@ -282,7 +332,7 @@ public sealed class Sidebar : UserControl
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(10, 0, 8, 4),
             };
             hint.Res(TextBlock.ForegroundProperty, "SpTextMuted");
-            _stack.Children.Add(hint);
+            _into.Children.Add(hint);
             return;
         }
         var favorites = SafeFavorites().ToDictionary(f => f.Id);
@@ -310,19 +360,10 @@ public sealed class Sidebar : UserControl
             Row(b.Name, Icons.ForName(b.Icon, Icons.Folder), colour, n => _host.OpenBookmarkAsync(bookmark, n), where, image: shell,
                 menu: () => Menu(
                     ("Open in New Tab", () => _ = _host.OpenBookmarkAsync(bookmark, true)),
-                    ("Rename…", () => _ = RenameBookmarkAsync(bookmark)),
+                    ("Edit…", () => _ = EditAsync(Dialogs.LookForm.For(App, bookmark))),
                     ("-", null),
                     ("Remove from Favorites", () => { App.Bookmarks.Delete(bookmark.Id); App.NotifySavedItemsChanged(); })));
         }
-    }
-
-    async Task RenameBookmarkAsync(Bookmark b)
-    {
-        var name = await Dialogs.Dialogs.AskAsync("Rename favorite folder", "Name in the sidebar:", b.Name, "Rename",
-            n => string.IsNullOrWhiteSpace(n) ? "" : null);
-        if (name == null) return;
-        App.Bookmarks.Rename(b.Id, name);
-        App.NotifySavedItemsChanged();
     }
 
     List<Favorite> SafeFavorites()
@@ -353,38 +394,62 @@ public sealed class Sidebar : UserControl
                 Margin = new Thickness(8, 2, 8, 4),
             };
             hint.Res(TextBlock.ForegroundProperty, "SpTextMuted");
-            _stack.Children.Add(hint);
+            _into.Children.Add(hint);
         }
         foreach (var f in favorites.Where(f => f.GroupId == null)) ServerRow(f, groups, 0);
         foreach (var g in groups)
         {
             var group = g;
             var members = favorites.Where(f => f.GroupId == g.Id).ToList();
-            Row(g.Name, Icons.Folder, null, null, $"{members.Count} server{(members.Count == 1 ? "" : "s")}", iconKey: "SpTextMuted",
-                menu: () => Menu(("Rename Group…", () => _ = RenameGroupAsync(group)), ("Delete Group", () => _ = DeleteGroupAsync(group))));
+            _looks.TryGetValue(AppearanceKey.Group(g.Id), out var look);
+            var section = _into;
+            var row = Row(g.Name, Icons.ForName(look?.Icon, Icons.Folder), look?.Colour, null, $"{members.Count} server{(members.Count == 1 ? "" : "s")}: click to fold", iconKey: "SpTextMuted",
+                menu: () => Menu(("Edit…", () => _ = EditAsync(Dialogs.LookForm.For(App, group))), ("Add Server to It…", () => _host.EditServer(null, group: group.Id)), ("-", null), ("Delete Group", () => _ = DeleteGroupAsync(group))));
+            var line = (DockPanel)row.Content!;
+            var end = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(end, Dock.Right);
+            line.Children.Insert(0, end);
+            _into = Folding("group:" + g.Id, row, end, true);
+            section.Children.Add(_into);
             foreach (var f in members) ServerRow(f, groups, 14);
+            _into = section;
         }
     }
 
     void ServerRow(Favorite f, List<FavoriteGroup> groups, double indent)
     {
         var fav = f;
-        var connected = App.Connections.IsConnected(f.Id);
-        var moveItems = new List<(string, Action?)> { ("Move to: No Group", fav.GroupId == null ? null : () => MoveTo(fav, null)) };
-        moveItems.AddRange(groups.Select(g => ($"Move to: {g.Name}", fav.GroupId == g.Id ? null : (Action?)(() => MoveTo(fav, g.Id)))));
-        var items = new List<(string, Action?)>
+        var connected = App.Connections.IsConnected(f);
+        ContextMenu ServerMenu()
         {
-            ("Connect", () => _ = _host.OpenFavoriteAsync(fav)),
-            ("Connect in New Tab", () => _ = _host.OpenFavoriteAsync(fav, newTab: true)),
-            ("Edit…", () => _host.EditServer(fav)),
-            ("Disconnect", connected ? () => App.Connections.Disconnect(fav.Id) : null),
-            ("-", null),
-        };
-        items.AddRange(moveItems);
-        items.Add(("-", null));
-        items.Add(("Delete…", () => _ = DeleteServerAsync(fav)));
+            var menu = Menu(
+                (connected ? "Open" : "Connect", () => _ = _host.OpenFavoriteAsync(fav)),
+                (connected ? "Open in New Tab" : "Connect in New Tab", () => _ = _host.OpenFavoriteAsync(fav, newTab: true)),
+                ("Disconnect", connected ? () => App.Connections.Disconnect(fav) : null),
+                ("-", null),
+                ("Edit…", () => _host.EditServer(fav)),
+                ("-", null),
+                ("Delete…", () => _ = DeleteServerAsync(fav)));
+            var into = new List<Control>();
+            void Group(string title, bool here, Action move)
+            {
+                var m = new MenuItem { Header = title, ToggleType = MenuItemToggleType.Radio, IsChecked = here };
+                m.Click += (_, _) => move();
+                into.Add(m);
+            }
+            Group("No Group", fav.GroupId == null, () => MoveTo(fav, null));
+            foreach (var g in groups) Group(g.Name, fav.GroupId == g.Id, () => MoveTo(fav, g.Id));
+            into.Add(new Separator());
+            var fresh = new MenuItem { Header = "New Group…" };
+            fresh.Click += (_, _) => _ = NewGroupAsync(fav);
+            into.Add(fresh);
+            var items = ((List<Control>)menu.ItemsSource!).ToList();
+            items.Insert(5, new MenuItem { Header = "Move to Group", ItemsSource = into });
+            menu.ItemsSource = items;
+            return menu;
+        }
         Row(f.Name, Icons.ForName(f.Icon, Icons.Server), f.Colour, n => _host.OpenFavoriteAsync(fav, null, n), f.Subtitle,
-            connected, () => Menu(items.ToArray()), indent);
+            StateOf(f.Id, connected, App.Connections.IsConnecting(f)), ServerMenu, indent);
     }
 
     void MoveTo(Favorite f, string? group)
@@ -397,25 +462,18 @@ public sealed class Sidebar : UserControl
     {
         if (!await Dialogs.Dialogs.ConfirmAsync($"Delete “{f.Name}”?", "Its saved password and favorite folders go too. Files on the server aren't touched.", "Delete", danger: true))
             return;
-        App.Connections.Disconnect(f.Id);
+        App.Connections.Disconnect(f);
         if (f.KeychainRef != null) { try { App.Secrets.Delete(f.KeychainRef); } catch { } }
         App.Favorites.Delete(f.Id);
         App.NotifySavedItemsChanged();
     }
 
-    async Task NewGroupAsync()
+    async Task NewGroupAsync(Favorite? into = null)
     {
         var name = await Dialogs.Dialogs.AskAsync("New group", "Groups keep servers together in the sidebar.", "", "Create", n => string.IsNullOrWhiteSpace(n) ? "" : null);
         if (name == null) return;
-        App.Groups.Create(name);
-        App.NotifySavedItemsChanged();
-    }
-
-    async Task RenameGroupAsync(FavoriteGroup g)
-    {
-        var name = await Dialogs.Dialogs.AskAsync("Rename group", "", g.Name, "Rename", n => string.IsNullOrWhiteSpace(n) ? "" : null);
-        if (name == null) return;
-        App.Groups.Rename(g.Id, name);
+        var group = App.Groups.Create(name);
+        if (into != null) App.Groups.Move(into.Id, group.Id);
         App.NotifySavedItemsChanged();
     }
 
@@ -423,6 +481,7 @@ public sealed class Sidebar : UserControl
     {
         if (!await Dialogs.Dialogs.ConfirmAsync($"Delete the group “{g.Name}”?", "Its servers stay, outside any group.", "Delete Group")) return;
         App.Groups.Delete(g.Id);
+        App.Appearances.Remove(AppearanceKey.Group(g.Id));
         App.NotifySavedItemsChanged();
     }
 
@@ -433,15 +492,19 @@ public sealed class Sidebar : UserControl
         var hosts = App.SshConfigHosts().Where(h => !saved.Contains(h)).ToList();
         if (hosts.Count == 0) return;
         Header("SSH Config");
-        var appearances = SafeAppearances();
         foreach (var h in hosts)
         {
             var alias = h;
-            appearances.TryGetValue(AppearanceKey.Host(h), out var look);
-            var connected = App.Connections.IsConnected("adhoc:" + h + ":0");
-            Row(h, Icons.ForName(look?.Icon, Icons.Server), look?.Colour, n => _host.OpenAliasAsync(alias, null, n), $"Host {h} in ~/.ssh/config", connected,
-                () => Menu(("Connect", () => _ = _host.OpenAliasAsync(alias)),
-                     ("Connect in New Tab", () => _ = _host.OpenAliasAsync(alias, newTab: true)),
+            _looks.TryGetValue(AppearanceKey.Host(h), out var look);
+            var target = new Shellpane.Core.Ssh.SshTarget(h);
+            var connected = App.Connections.IsConnected(target);
+            Row(h, Icons.ForName(look?.Icon, Icons.Server), look?.Colour, n => _host.OpenAliasAsync(alias, null, n), $"Host {h} in ~/.ssh/config",
+                StateOf(ConnectionManager.KeyOf(target), connected, App.Connections.IsConnecting(target)),
+                () => Menu((connected ? "Open" : "Connect", () => _ = _host.OpenAliasAsync(alias)),
+                     (connected ? "Open in New Tab" : "Connect in New Tab", () => _ = _host.OpenAliasAsync(alias, newTab: true)),
+                     ("Disconnect", connected ? () => App.Connections.Disconnect(target) : null),
+                     ("-", null),
+                     ("Edit…", () => _ = EditAsync(Dialogs.LookForm.ForHost(App, alias))),
                      ("Save as Server…", () => _host.EditServer(null, alias))));
         }
     }
@@ -460,9 +523,12 @@ public sealed class Sidebar : UserControl
         foreach (var s in syncs)
         {
             var synclet = s;
-            Row(s.Name, Icons.Sync, null, _ => { _host.OpenSynclet(synclet); return Task.CompletedTask; }, $"{s.LeftPath} ⇄ {s.RightPath}",
+            _looks.TryGetValue(AppearanceKey.Synclet(s.Id), out var look);
+            Row(s.Name, Icons.ForName(look?.Icon, Icons.Sync), look?.Colour, _ => { _host.OpenSynclet(synclet); return Task.CompletedTask; }, $"{s.LeftPath} ⇄ {s.RightPath}",
                 menu: () => Menu(("Open…", () => _host.OpenSynclet(synclet)),
-                           ("Delete", () => { App.Synclets.Delete(synclet.Id); App.NotifySavedItemsChanged(); })));
+                           ("Edit…", () => _ = EditAsync(Dialogs.LookForm.For(App, synclet))),
+                           ("-", null),
+                           ("Delete", () => { App.Synclets.Delete(synclet.Id); App.Appearances.Remove(AppearanceKey.Synclet(synclet.Id)); App.NotifySavedItemsChanged(); })));
         }
     }
 }

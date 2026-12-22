@@ -38,9 +38,20 @@ versions (Settings › System › Optional features › OpenSSH Client). Shellpa
   F1 lists them all.
 - **A navigation pane like Explorer's**: Home, Quick access (Desktop, Downloads, Documents, Pictures, Music,
   Videos), your Favorites (on this PC or a server), This PC and its drives, Network, then your saved servers in
-  groups with their own colour and icon, the hosts in your SSH config, and saved syncs.
+  groups with their own colour and icon, the hosts in your SSH config, and saved syncs. Click a title to fold its
+  section away; right-click › Edit gives a favorite, group, host or sync its own name, colour and icon. A dot says
+  whether a server is connected, connecting, or failed.
 - **Up to six panes**, each with tabs. Split with Ctrl+\ (right) or Ctrl+Shift+\ (below), or pick a layout in
-  View › Layout; drag the dividers to resize.
+  View › Layout; drag the dividers to resize. Drag a tab to another pane, or to an edge to make a pane of it;
+  middle-click closes it. A new pane starts on a page with your servers and folders, and Shellpane opens the way you
+  left it (servers wait for you to press Reconnect).
+- **Copy to, Move to**: the window dims and every pane and tab that can take the files lights up with a number. Click
+  one or press its number.
+- **List, icon and column views** (Ctrl+1, 2, 3), with thumbnails, and Ctrl + and - to make everything bigger or
+  smaller. In the list, ▸ or → opens a folder in place.
+- **Quick Look** (Space, or F3 with commander keys): pictures, text and Windows' own previews without opening the
+  file, on a server too. **Details and log** (Ctrl+Alt+I): a panel with what's selected, its permissions as boxes to
+  tick, how big a folder is, and what Shellpane has done.
 - **Search** (the box at the top right, or Ctrl+F) by name or pattern (`*.log`) in a folder and everything below it,
   on this PC or a server; on This PC it searches every drive in the PC. The results stay in the pane, so you can open,
   copy, move, rename or delete them there; Esc goes back.
@@ -52,12 +63,15 @@ versions (Settings › System › Optional features › OpenSSH Client). Shellpa
   none, reconnect at sign-in, another username if the server needs one) and Disconnect from the same place.
   SSHFS-Win drives show up here too.
 - **Drag and drop** between panes (as in Explorer: on the same drive it moves, elsewhere it copies; Shift moves,
-  Ctrl copies), from Explorer into any pane to upload, and from a pane out to Explorer.
-- **Transfers** you can pause and stop, with a question when a file is already there (replace, skip, keep both,
+  Ctrl copies), from Explorer into any pane to upload, and from a pane out to Explorer, from
+  a server too: the files are downloaded where you drop them.
+- **Transfers** you can pause, stop and retry, two at a time while the rest wait, with their speed and time left. A
+  connection that dropped is opened again first. There's a question when a file is already there (replace, skip, keep both,
   replace if newer, for one or for all), folder dates kept, bandwidth limits in Options.
 - **Edit server files in your own editor**: open one (or right-click › Edit) and Shellpane downloads it, opens it,
-  and uploads it each time you save, unless someone changed it on the server meanwhile.
-- **Folder sync** with a preview: compare, untick what you don't want, run; save it for next time.
+  and uploads it each time you save, unless someone changed it on the server meanwhile. Edit with… picks the app.
+- **Folder sync** with a preview: compare, see both sides' sizes and dates, untick what you don't want, run; save it
+  for next time.
 - **Errors you can act on**: ssh's own words behind Details, and a button that copies the same login as `ssh -v`.
 - **Safe by default.** A changed host key is a hard stop. Passwords live in Windows Credential Manager, local
   deletes go to the Recycle Bin, and server deletes ask first.
@@ -68,8 +82,7 @@ No analytics, no tracking: Shellpane makes no network connections other than the
 
 ### Not in this version yet
 
-Compared with the Mac app: icon and column views (the list view only), the start page, Quick Look (F3 opens a
-read-only copy in its default app instead), Finder tags, and dragging files out to Explorer.
+Compared with the Mac app: Finder tags and the favorites from Finder's sidebar, which Windows has no equivalent of.
 
 ## Build from source
 

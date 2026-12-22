@@ -60,11 +60,10 @@ public sealed class ServerForm : DialogWindow
     readonly TextBox _port = new() { Watermark = "22" };
     readonly TextBox _user = new() { Watermark = "From your SSH config" };
     readonly ComboBox _auth = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    readonly TextBox _key = new() { Watermark = @"C:\Users\you\.ssh\id_ed25519" };
+    readonly AutoCompleteBox _key = new() { Watermark = @"C:\Users\you\.ssh\id_ed25519", FilterMode = AutoCompleteFilterMode.None, MinimumPrefixLength = 0 };
     readonly TextBox _password = new() { PasswordChar = '•' };
     readonly TextBox _initial = new() { Watermark = "Your home folder" };
-    readonly ComboBox _colour = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    readonly ComboBox _icon = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly LookPicker _look;
     readonly ComboBox _group = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly TextBlock _error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false }.Res(TextBlock.ForegroundProperty, "SpDanger");
     readonly TextBlock _resolved = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap }.Res(TextBlock.ForegroundProperty, "SpTextMuted");
@@ -72,7 +71,7 @@ public sealed class ServerForm : DialogWindow
     readonly List<FavoriteGroup> _groups;
     readonly HashSet<string> _configHosts;
 
-    public ServerForm(AppServices app, Favorite? favorite, string? alias = null)
+    public ServerForm(AppServices app, Favorite? favorite, string? alias = null, string? group = null)
         : base(favorite == null ? "Add a server" : $"Edit “{favorite.Name}”", null, width: 580)
     {
         _app = app;
@@ -80,12 +79,17 @@ public sealed class ServerForm : DialogWindow
         _configHosts = app.SshConfigHosts().ToHashSet();
         _server.ItemsSource = _configHosts.ToList();
         _auth.ItemsSource = Enum.GetValues<AuthMethod>().Select(a => a.Title()).ToList();
-        _colour.ItemsSource = Palette.ConnectionRoles.Select(Palette.Title).ToList();
-        _icon.ItemsSource = Icons.Choices.Select(c => c.Title).ToList();
         _groups = app.Groups.All();
         _group.ItemsSource = new[] { "No group" }.Concat(_groups.Select(g => g.Name)).ToList();
 
-        var f = favorite ?? new Favorite { SshAlias = alias, Name = alias ?? "" };
+        var f = favorite ?? new Favorite { SshAlias = alias, Name = alias ?? "", GroupId = group };
+        if (favorite == null && alias != null)
+        {
+            // Saving an SSH host as a server keeps the look it has.
+            try { if (app.Appearances.All().TryGetValue(AppearanceKey.Host(alias), out var look)) f = f with { Icon = look.Icon, Colour = look.Colour }; } catch { }
+        }
+        _look = new LookPicker(Icons.ServerChoices, "server.rack", f.Icon, f.Colour);
+        _key.ItemsSource = SshKeys();
         _name.Text = f.Name;
         _server.Text = f.SshAlias ?? f.Host ?? "";
         _port.Text = f.Port?.ToString() ?? "";
@@ -93,8 +97,6 @@ public sealed class ServerForm : DialogWindow
         _auth.SelectedIndex = (int)f.Auth;
         _key.Text = f.KeyPath ?? "";
         _initial.Text = f.InitialPath ?? "";
-        _colour.SelectedIndex = Math.Max(0, Array.IndexOf(Palette.ConnectionRoles, f.Colour ?? "none"));
-        _icon.SelectedIndex = Math.Max(0, Array.FindIndex(Icons.Choices, c => c.Name == f.Icon));
         _group.SelectedIndex = f.GroupId == null ? 0 : _groups.FindIndex(g => g.Id == f.GroupId) + 1;
         var hasSaved = f.KeychainRef != null && SafeHasSecret(f.KeychainRef);
         _password.Watermark = hasSaved ? "Saved (leave empty to keep it)" : "Asked when you connect if left empty";
@@ -128,8 +130,17 @@ public sealed class ServerForm : DialogWindow
         Put(_keyRow, 8, 0, 3);
         Put(_passwordRow, 8, 0, 3);
         Put(Dialogs.Field("Start in folder", _initial), 10, 0, 3);
-        Put(Dialogs.Field("Colour", _colour), 12, 0);
-        Put(Dialogs.Field("Icon", _icon), 12, 2);
+        Put(_look, 12, 0, 3);
+        AddContent(_look.Preview);
+        void Describe()
+        {
+            var server = (_server.Text ?? "").Trim();
+            _look.Describe(_name.Text.NilIfEmpty() ?? (server.Length > 0 ? server : "New server"), (_user.Text.NilIfEmpty() is { } u ? u + "@" : "") + server);
+        }
+        _name.TextChanged += (_, _) => Describe();
+        _server.TextChanged += (_, _) => Describe();
+        _user.TextChanged += (_, _) => Describe();
+        Describe();
         AddContent(grid);
         AddContent(_error);
 
@@ -138,7 +149,7 @@ public sealed class ServerForm : DialogWindow
             AddActionButton("Delete…", async () =>
             {
                 if (!await Dialogs.ConfirmAsync($"Delete “{favorite.Name}”?", "Its saved password and favorite folders go too.", "Delete", danger: true)) return;
-                app.Connections.Disconnect(favorite.Id);
+                app.Connections.Disconnect(favorite);
                 if (favorite.KeychainRef != null) { try { app.Secrets.Delete(favorite.KeychainRef); } catch { } }
                 app.Favorites.Delete(favorite.Id);
                 Close(Outcome.Saved);
@@ -188,6 +199,16 @@ public sealed class ServerForm : DialogWindow
         }
     }
 
+    /// <summary>The private keys in ~/.ssh: the ones with a .pub beside them.</summary>
+    static List<string> SshKeys()
+    {
+        try
+        {
+            return Directory.EnumerateFiles(Path.Combine(SshConfig.Home, ".ssh"), "*.pub").Select(p => p[..^4]).Where(File.Exists).Order().ToList();
+        }
+        catch { return []; }
+    }
+
     async Task BrowseKeyAsync()
     {
         var start = Path.Combine(SshConfig.Home, ".ssh");
@@ -210,8 +231,6 @@ public sealed class ServerForm : DialogWindow
             if (!int.TryParse(_port.Text.Trim(), out var p)) { ShowError("The port must be a number from 1 to 65535."); return; }
             port = p;
         }
-        var colour = Palette.ConnectionRoles[Math.Max(0, _colour.SelectedIndex)];
-        var icon = _icon.SelectedIndex <= 0 ? null : Icons.Choices[_icon.SelectedIndex].Name;
         var f = (_original ?? new Favorite()) with
         {
             Name = string.IsNullOrWhiteSpace(_name.Text) ? server : _name.Text.Trim(),
@@ -222,8 +241,8 @@ public sealed class ServerForm : DialogWindow
             Auth = (AuthMethod)Math.Max(0, _auth.SelectedIndex),
             KeyPath = _key.Text.NilIfEmpty(),
             InitialPath = _initial.Text.NilIfEmpty(),
-            Colour = colour == "none" ? null : colour,
-            Icon = icon,
+            Colour = _look.Colour,
+            Icon = _look.ChosenIcon,
             GroupId = _group.SelectedIndex <= 0 ? null : _groups[_group.SelectedIndex - 1].Id,
             KeychainRef = _original?.KeychainRef ?? Guid.NewGuid().ToString().ToUpperInvariant(),
         };
