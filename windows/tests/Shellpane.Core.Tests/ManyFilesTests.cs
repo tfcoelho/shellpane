@@ -67,6 +67,20 @@ public class ManyFilesTests(AnyServerFixture f) : IClassFixture<AnyServerFixture
     }
 
     [FactWithAnyServer]
+    public async Task AClosedConnectionCountsAsClosedStraightAway()
+    {
+        // Whatever comes next has to see that it needs a new connection, not wait for the server's side to end.
+        for (var i = 0; i < 5; i++)
+        {
+            var client = new SftpClient(new ProcessTransport(AnyServerFixture.Server!, []));
+            await client.ConnectAsync();
+            Assert.False(client.IsClosed);
+            client.Close();
+            Assert.True(client.IsClosed);
+        }
+    }
+
+    [FactWithAnyServer]
     public async Task ABigFileComesBackTheSame()
     {
         var dir = Helpers.TempDir();

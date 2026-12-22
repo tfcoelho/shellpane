@@ -11,6 +11,8 @@ public sealed partial class SftpClient : IDisposable
     readonly Dictionary<uint, TaskCompletionSource<Reply>> _pending = new();
     TaskCompletionSource<(uint, Dictionary<string, string>)>? _versionWaiter;
     SftpException? _closedError;
+    /// <summary>Close was called; the process may take a moment longer to end.</summary>
+    bool _closing;
 
     /// <summary>Largest read/write we ask for. 32 KB is what every SFTP server accepts.</summary>
     public const uint ChunkSize = 32 * 1024;
@@ -43,7 +45,7 @@ public sealed partial class SftpClient : IDisposable
 
     public bool IsClosed
     {
-        get { lock (_lock) return _closedError != null; }
+        get { lock (_lock) return _closing || _closedError != null; }
     }
 
     /// <summary>Raised once, on a thread-pool thread, when the connection ends.</summary>
@@ -72,7 +74,11 @@ public sealed partial class SftpClient : IDisposable
         }
     }
 
-    public void Close() => Transport.Close();
+    public void Close()
+    {
+        lock (_lock) _closing = true;
+        Transport.Close();
+    }
     public void Dispose() => Close();
 
     // Plumbing
