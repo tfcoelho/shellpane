@@ -84,7 +84,8 @@ final class IconItem: NSCollectionViewItem {
     }
 }
 
-/// Keys like the list: ⌘↓ / double-click open, ⌘↑ up, Return rename, ⌘⌫ delete, F5 / F6, ⌘C / ⌘V.
+/// Keys like the list (PaneViewController.handleFileKey): ⌘↓ / double-click open, ⌘↑ up, Return rename,
+/// ⌘⌫ delete, Space / F3 Quick Look, F4–F8, ⌘L, ⌘C / ⌘X / ⌘V.
 final class IconCollectionView: NSCollectionView {
     weak var pane: PaneViewController?
 
@@ -94,16 +95,7 @@ final class IconCollectionView: NSCollectionView {
     }
 
     override func keyDown(with event: NSEvent) {
-        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        switch event.keyCode {
-        case 125 where mods == .command: pane?.openSelected()
-        case 126 where mods == .command: pane?.goUp()
-        case 36 where mods.isEmpty, 76 where mods.isEmpty: pane?.renameSelected()
-        case 51 where mods == .command: pane?.deleteSelected()
-        case 96: pane.map { $0.delegate?.paneRequestsCopyToOtherPane($0) }
-        case 97: pane.map { $0.delegate?.paneRequestsMoveToOtherPane($0) }
-        default: super.keyDown(with: event)
-        }
+        if pane?.handleFileKey(event) != true { super.keyDown(with: event) }
     }
 
     override func becomeFirstResponder() -> Bool {

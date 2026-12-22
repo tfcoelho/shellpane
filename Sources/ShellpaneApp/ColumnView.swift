@@ -51,8 +51,26 @@ final class ColumnBrowser: NSBrowser {
     /// Clicking a column (or tabbing into one) makes one of the browser's own tables first responder:
     /// that also makes this the active pane, at once, before the click is handled.
     private var focusObservation: NSKeyValueObservation?
+    /// The keyboard is in one of the browser's own column views, which don't pass most keys on: the file keys
+    /// the list has (Return renames, ⌘⌫ deletes, F3–F8…) are caught here first. Arrows and typing a name
+    /// stay the browser's.
+    private var keyMonitor: Any?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        if window != nil {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let code = event.keyCode, flags = event.modifierFlags
+                let windowID = event.window.map(ObjectIdentifier.init)
+                let handled = MainActor.assumeIsolated { () -> Bool in
+                    guard let self, !self.isHidden, let window = self.window, windowID == ObjectIdentifier(window),
+                          let view = window.firstResponder as? NSView, view.isDescendant(of: self) else { return false }
+                    return self.pane?.handleFileKey(code, flags) == true
+                }
+                return handled ? nil : event
+            }
+        }
         focusObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isHidden, let view = window.firstResponder as? NSView,

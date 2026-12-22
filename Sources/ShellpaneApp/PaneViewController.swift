@@ -986,6 +986,30 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
 
     var pendingSelection: String?
 
+    /// The file keys the icon and column views answer as the list does (the list handles its own, with
+    /// marking and folders opened in place): ⌘↓ open, ⌘↑ up, Return rename, ⌘⌫ delete, F3–F8, ⌘L, and
+    /// Space for Quick Look (those views have no cursor to mark with). Returns false for anything else.
+    func handleFileKey(_ event: NSEvent) -> Bool { handleFileKey(event.keyCode, event.modifierFlags) }
+
+    func handleFileKey(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool {
+        let mods = flags.intersection([.command, .option, .control, .shift])
+        switch keyCode {
+        case 125 where mods == .command: openSelected()                            // ⌘↓
+        case 126 where mods == .command: goUp()                                    // ⌘↑
+        case 36 where mods.isEmpty, 76 where mods.isEmpty: renameSelected()        // Return / Enter
+        case 51 where mods == .command, 100 where mods.isEmpty: deleteSelected()   // ⌘⌫ / F8
+        case 96 where mods.isEmpty: delegate?.paneRequestsCopyToOtherPane(self)    // F5
+        case 97 where mods.isEmpty: delegate?.paneRequestsMoveToOtherPane(self)    // F6
+        case 99 where mods.isEmpty, 49 where mods.isEmpty: quickLook()             // F3 / Space
+        case 118 where mods.isEmpty: editSelected()                                // F4
+        case 98 where mods.isEmpty: newFolder(nil)                                 // F7
+        case 44 where mods.isEmpty && PaneTableView.commanderKeys: showFilter()    // "/"
+        case 37 where mods == .command: beginEditingPath()                         // ⌘L
+        default: return false
+        }
+        return true
+    }
+
     func reload() {
         if let query = search?.query { restartFind(query); return }
         loadTask?.cancel()
