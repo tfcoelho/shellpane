@@ -289,6 +289,11 @@ final class ColumnController: NSObject, NSBrowserDelegate {
         return line
     }
 
+    /// Typing a name jumps to it. The cell's text starts with the icon, so the name has to come from here.
+    func browser(_ browser: NSBrowser, typeSelectStringForRow row: Int, inColumn column: Int) -> String? {
+        (browser.item(atRow: row, inColumn: column) as? String).flatMap { entries[$0]?.name }
+    }
+
     // MARK: Drag and drop
 
     private func entries(atRows rows: IndexSet, inColumn column: Int) -> [FileEntry] {

@@ -1558,6 +1558,13 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         applyFilterAndSort()
     }
 
+    /// Typing a name jumps to it, as in Finder. A view-based table needs the text from here: without it
+    /// type-select had nothing to match.
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        guard tableColumn == nil || tableColumn?.identifier.rawValue == "name", row < entries.count else { return nil }
+        return entries[row].name
+    }
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         refreshChrome()
     }

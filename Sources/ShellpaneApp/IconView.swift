@@ -94,7 +94,23 @@ final class IconCollectionView: NSCollectionView {
         if event.clickCount == 2 { pane?.openSelected() }
     }
 
+    /// Type-select: the letters typed in quick succession, and when the last one came.
+    private var typed = ""
+    private var lastTyped = Date.distantPast
+
     override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .option, .control])
+        let text = event.characters ?? ""
+        let typing = Date().timeIntervalSince(lastTyped) < 1
+        // Typing a name jumps to it, as in Finder. A space counts as part of the name while one is being typed;
+        // "/" (never in a name) stays the filter key.
+        if mods.isEmpty, !text.isEmpty, text != "/", text.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(.punctuationCharacters).union(.symbols).contains($0) })
+            || (text == " " && typing) {
+            typed = (typing ? typed : "") + text
+            lastTyped = Date()
+            if let pane, !pane.icons.select(prefix: typed) { NSSound.beep() }
+            return
+        }
         if pane?.handleFileKey(event) != true { super.keyDown(with: event) }
     }
 
@@ -163,6 +179,19 @@ final class IconController: NSObject, NSCollectionViewDataSource, NSCollectionVi
 
     var selectedEntries: [FileEntry] {
         collection.selectionIndexPaths.sorted().compactMap { $0.item < entries.count ? entries[$0.item] : nil }
+    }
+
+    /// Type-select: the first item whose name starts with `prefix` (case and accents aside), or false.
+    @discardableResult
+    func select(prefix: String) -> Bool {
+        guard let i = entries.firstIndex(where: {
+            $0.name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+        }) else { return false }
+        let path = IndexPath(item: i, section: 0)
+        collection.selectionIndexPaths = [path]
+        collection.scrollToItems(at: [path], scrollPosition: .nearestHorizontalEdge)
+        onSelectionChange()
+        return true
     }
 
     func select(_ name: String) {
