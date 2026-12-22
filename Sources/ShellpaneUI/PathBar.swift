@@ -148,6 +148,10 @@ public struct PathBar: View {
                 }
             }
             .contextMenu {
+                if tag == nil {
+                    enclosingFoldersMenu
+                    Divider()
+                }
                 Button("Edit Path…") { onEdit() }
                 Button("Copy Path") { onCopy(false) }
                 if remote != nil { Button("Copy as host:path (for scp and rsync)") { onCopy(true) } }
@@ -188,21 +192,52 @@ public struct PathBar: View {
     }
 
     private func crumbs(_ segs: [(name: String, path: String)], firstShown: Int) -> some View {
-        HStack(spacing: Tokens.Space.s2) {
+        HStack(spacing: Tokens.Space.s0) {
             if firstShown > 0 {
-                Text(verbatim: "…").font(.callout).foregroundStyle(Tokens.Colors.textMuted).accessibilityHidden(true)
+                hiddenFolders(Array(segs.prefix(firstShown)))
                 chevron
             }
             ForEach(Array(segs.enumerated().dropFirst(firstShown)), id: \.offset) { index, seg in
                 if index > firstShown { chevron }
-                Button(seg.name == "/" ? (remote == nil ? "Macintosh HD" : "/") : seg.name) {
-                    onNavigate(seg.path)
+                Crumb(title: title(of: seg), isCurrent: index == segs.count - 1) { onNavigate(seg.path) }
+                    .accessibilityLabel("Go to \(title(of: seg))")
+            }
+        }
+    }
+
+    private func title(of seg: (name: String, path: String)) -> String {
+        seg.name == "/" ? (remote == nil ? "Macintosh HD" : "/") : seg.name
+    }
+
+    /// The "…" of a path too long for the pane: a menu of the folders it stands for, nearest first,
+    /// so every enclosing folder stays one click away however narrow the pane is.
+    private func hiddenFolders(_ segs: [(name: String, path: String)]) -> some View {
+        Menu {
+            ForEach(Array(segs.reversed().enumerated()), id: \.offset) { _, seg in
+                Button { onNavigate(seg.path) } label: {
+                    Label(title(of: seg), systemImage: seg.path == "/" ? (remote == nil ? "internaldrive" : "server.rack") : "folder")
                 }
-                .buttonStyle(.plain)
-                .font(.callout)
-                .foregroundStyle(index == segs.count - 1 ? Tokens.Colors.text : Tokens.Colors.textMuted)
-                .lineLimit(1)
-                .accessibilityLabel("Go to \(seg.name)")
+            }
+        } label: {
+            Text(verbatim: "…").font(.callout).foregroundStyle(Tokens.Colors.textMuted)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.horizontal, 3)
+        .help("Enclosing folders")
+        .accessibilityLabel("Enclosing folders")
+    }
+
+    /// Every folder above this one, nearest first: the path bar's right-click menu, like ⌘-clicking a
+    /// Finder window's title.
+    @ViewBuilder private var enclosingFoldersMenu: some View {
+        let above = Self.segments(of: path).dropLast().reversed()
+        if !above.isEmpty {
+            Menu("Enclosing Folders") {
+                ForEach(Array(above.enumerated()), id: \.offset) { _, seg in
+                    Button(title(of: seg)) { onNavigate(seg.path) }
+                }
             }
         }
     }
@@ -212,5 +247,31 @@ public struct PathBar: View {
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(Tokens.Colors.textMuted)
             .accessibilityHidden(true)
+    }
+}
+
+/// One folder in the path bar: the whole padded box is clickable, not just the letters, and it lights up
+/// under the pointer so it's clear what a click will do in a narrow pane.
+private struct Crumb: View {
+    let title: String
+    let isCurrent: Bool
+    let action: () -> Void
+    // Explicit State instead of the @State macro: the Command Line Tools ship no SwiftUI macro plugins.
+    private let hovered = State(initialValue: false)
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.callout)
+                .foregroundStyle(isCurrent ? Tokens.Colors.text : Tokens.Colors.textMuted)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .background(hovered.wrappedValue ? Tokens.Colors.selectionInactive.opacity(0.7) : .clear,
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.sm))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered.wrappedValue = $0 }
     }
 }
