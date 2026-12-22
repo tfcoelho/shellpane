@@ -419,6 +419,12 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
 
+    /// True while the list, the icons or one of the columns has the keyboard (not a text field or the start page).
+    var hasFileFocus: Bool {
+        guard !showsStart, let responder = view.window?.firstResponder as? NSView else { return false }
+        return responder === tableView || responder === icons.collection || responder.isDescendant(of: columns.browser)
+    }
+
     /// Tab moves to `next` from anything in this pane that can have the keyboard.
     func setNextKeyView(_ next: NSView) {
         for v in [tableView, icons.collection, startHost] as [NSView] { v.nextKeyView = next }

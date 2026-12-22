@@ -13,7 +13,7 @@ import SSHProcess
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var main: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -55,6 +55,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main?.savePanes()
         RemoteEditManager.shared.stopAll()
         ConnectionManager.shared.closeAll()
+    }
+
+    /// Commands on the selected files work only while a file view (list, icons, columns) has the keyboard,
+    /// so their keys (Return, ⌘⌫, ⌘D) still reach text fields, the sidebar and sheets.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(renameSelection(_:)), #selector(deleteSelection(_:)), #selector(duplicateSelection(_:)):
+            guard let main, let pane = main.activePane, NSApp.keyWindow === main.window, pane.hasFileFocus else {
+                if item.action == #selector(deleteSelection(_:)) { item.title = "Delete…" }
+                return false
+            }
+            if item.action == #selector(deleteSelection(_:)) { item.title = pane.isRemote ? "Delete…" : "Move to Trash" }
+            let selected = pane.selectedEntries.count
+            return item.action == #selector(renameSelection(_:)) ? selected == 1 : selected > 0
+        default:
+            return true
+        }
     }
 
     // Menu actions are routed to the main window.
@@ -170,7 +187,9 @@ enum MainMenu {
             item("New File…", #selector(AppDelegate.newFile(_:)), "n", [.command, .option]),
             item("Open", #selector(AppDelegate.openSelection(_:)), down),
             item("Duplicate", #selector(AppDelegate.duplicateSelection(_:)), "d"),
-            item("Rename…", #selector(AppDelegate.renameSelection(_:))),  // Return, handled by the pane: a menu key would steal it from text fields
+            // Return and ⌘⌫ are real shortcuts here, so the menu shows them. validateMenuItem turns these off
+            // unless a file view has the keyboard, and a disabled item leaves the key to text fields and sheets.
+            item("Rename…", #selector(AppDelegate.renameSelection(_:)), "\r", []),
             .separator(),
             item("Copy to Other Pane", #selector(AppDelegate.copyToOtherPane(_:)), f5, []),
             item("Move to Other Pane", #selector(AppDelegate.moveToOtherPane(_:)), f6, []),
@@ -178,7 +197,7 @@ enum MainMenu {
             item("Sync Folders…", #selector(AppDelegate.showSync(_:)), "y", [.command, .option]),
             item("Open in Terminal", #selector(AppDelegate.openInTerminal(_:)), "t", [.command, .option]),
             .separator(),
-            item("Delete…", #selector(AppDelegate.deleteSelection(_:))),  // ⌘⌫, handled by the pane for the same reason
+            item("Delete…", #selector(AppDelegate.deleteSelection(_:)), "\u{8}"),
             .separator(),
             item("New Tab", #selector(AppDelegate.newTab(_:)), "t"),
             item("Close Tab or Pane", #selector(AppDelegate.closeTabOrWindow(_:)), "w"),
