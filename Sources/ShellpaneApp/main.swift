@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func focusPaneRight(_ sender: Any?) { main?.focusPane(.right) }
     @objc func focusPaneUp(_ sender: Any?) { main?.focusPane(.top) }
     @objc func focusPaneDown(_ sender: Any?) { main?.focusPane(.bottom) }
+    @objc func focusPaneNumber(_ sender: NSMenuItem) { main?.focusPane(number: sender.tag) }
     @objc func applyLayout(_ sender: NSMenuItem) {
         if let name = sender.representedObject as? String, let preset = PaneLayout.Preset(rawValue: name) { main?.apply(preset) }
     }
@@ -219,6 +220,15 @@ enum MainMenu {
             layoutMenu.addItem(i)
         }
         layoutItem.submenu = layoutMenu
+        // ⌥⌘1…⌥⌘6: straight to a pane, numbered in reading order as the Transfer picker numbers them.
+        let numberItem = item("Go to Pane", nil)
+        let numberMenu = NSMenu(title: "Go to Pane")
+        for n in 1...PaneLayout.maxPanes {
+            let i = item("Pane \(n)", #selector(AppDelegate.focusPaneNumber(_:)), "\(n)", [.command, .option])
+            i.tag = n
+            numberMenu.addItem(i)
+        }
+        numberItem.submenu = numberMenu
         submenu("Panes", [
             item("New Pane on the Right", #selector(AppDelegate.splitRight(_:)), "\\"),
             item("New Pane Below", #selector(AppDelegate.splitDown(_:)), "\\", [.command, .shift]),
@@ -230,6 +240,7 @@ enum MainMenu {
             item("Pane on the Right", #selector(AppDelegate.focusPaneRight(_:)), rightArrow, [.command, .option]),
             item("Pane Above", #selector(AppDelegate.focusPaneUp(_:)), up, [.command, .option]),
             item("Pane Below", #selector(AppDelegate.focusPaneDown(_:)), down, [.command, .option]),
+            numberItem,
         ])
         submenu("Go", [
             item("Back", #selector(AppDelegate.goBack(_:)), "["),

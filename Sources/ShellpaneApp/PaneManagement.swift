@@ -181,6 +181,15 @@ extension MainWindowController {
         paneDidBecomeActive(next)
     }
 
+    /// ⌥⌘1…⌥⌘6: the pane with that number, counted in reading order (as the Transfer picker counts them).
+    func focusPane(number: Int) {
+        let all = panes
+        guard all.indices.contains(number - 1) else { NSSound.beep(); return }
+        let pane = all[number - 1]
+        window?.makeFirstResponder(pane.focusView)
+        paneDidBecomeActive(pane)
+    }
+
     // MARK: - Dragging panes and tabs
 
     enum DropTarget: Equatable {

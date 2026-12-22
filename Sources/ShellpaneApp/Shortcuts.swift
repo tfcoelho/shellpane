@@ -41,6 +41,7 @@ enum Shortcuts {
                 ("F5  F6", "Copy, move to the other pane"),
                 ("Tab", "Next pane"),
                 ("⌥⌘←  ⌥⌘→  ⌥⌘↑  ⌥⌘↓", "The pane in that direction"),
+                ("⌥⌘1 … ⌥⌘6", "Pane 1 to 6, in reading order"),
                 ("⌘\\  ⇧⌘\\", "New pane on the right, below"),
                 ("⌘T  ⌘W", "New tab, close tab or pane"),
                 ("⌃Tab  ⌃⇧Tab", "Next tab, previous tab"),
