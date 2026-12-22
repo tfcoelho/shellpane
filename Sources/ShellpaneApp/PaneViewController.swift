@@ -150,8 +150,11 @@ final class PaneTableView: NSTableView {
     /// After a reload the marks are gone (the selection is restored by name, but marking mode ends).
     func endMarking() { marking = false }
 
+    weak var pane: PaneViewController?
+    @objc func cut(_ sender: Any?) { pane?.copyToClipboard(cut: true) }
     @objc func copy(_ sender: Any?) { onClipboardCopy() }
     @objc func paste(_ sender: Any?) { onClipboardPaste() }
+    @objc func pasteMovingItems(_ sender: Any?) { pane?.pasteFromClipboard(move: true) }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -461,6 +464,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         activeMarker.isHidden = !isActive
         activeMarker.setAccessibilityElement(false)
         columns.browser.isHidden = true
+        columns.browser.pane = self
         columns.browser.menu = tableView.menu
         columns.onSelectionChange = { [weak self] folder, _ in
             guard let self else { return }
@@ -598,6 +602,7 @@ final class PaneViewController: NSViewController, NSTableViewDataSource, NSTable
         tableView.onMove = { [weak self] in self.map { $0.delegate?.paneRequestsMoveToOtherPane($0) } }
         tableView.onRename = { [weak self] in self?.renameSelected() }
         tableView.onDelete = { [weak self] in self?.deleteSelected() }
+        tableView.pane = self
         tableView.onClipboardCopy = { [weak self] in self?.copyToClipboard() }
         tableView.onClipboardPaste = { [weak self] in self?.pasteFromClipboard() }
         tableView.onQuickLook = { [weak self] in self?.quickLook() }

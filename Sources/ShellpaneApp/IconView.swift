@@ -112,8 +112,10 @@ final class IconCollectionView: NSCollectionView {
         return ok
     }
 
+    @objc func cut(_ sender: Any?) { pane?.copyToClipboard(cut: true) }
     @objc func copy(_ sender: Any?) { pane?.copyToClipboard() }
     @objc func paste(_ sender: Any?) { pane?.pasteFromClipboard() }
+    @objc func pasteMovingItems(_ sender: Any?) { pane?.pasteFromClipboard(move: true) }
 }
 
 @MainActor

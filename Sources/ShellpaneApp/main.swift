@@ -138,6 +138,9 @@ enum MainMenu {
         let f5 = String(UnicodeScalar(NSF5FunctionKey)!)
         let f6 = String(UnicodeScalar(NSF6FunctionKey)!)
         // ⌘+ is ⌘= without Shift on most keyboards: a hidden twin catches that one.
+        // ⌥⌘V, as in Finder: shown in place of Paste while ⌥ is held. Moves what ⌘C copied.
+        let moveHere = item("Move Items Here", #selector(PaneClipboardCommands.pasteMovingItems(_:)), "v", [.command, .option])
+        moveHere.isAlternate = true
         let biggerWithoutShift = item("Make Bigger", #selector(AppDelegate.makeBigger(_:)), "=")
         biggerWithoutShift.isHidden = true
         biggerWithoutShift.allowsKeyEquivalentWhenHidden = true
@@ -181,6 +184,7 @@ enum MainMenu {
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
+            moveHere,
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             item("Find in This Folder and Below…", #selector(AppDelegate.find(_:)), "f"),

@@ -41,6 +41,13 @@ final class ColumnBrowser: NSBrowser {
         if press.state == .began { onActivate() }
     }
 
+    /// Edit menu commands reach here from the column the keyboard is in, as in the list and icons.
+    weak var pane: PaneViewController?
+    @objc func cut(_ sender: Any?) { pane?.copyToClipboard(cut: true) }
+    @objc func copy(_ sender: Any?) { pane?.copyToClipboard() }
+    @objc func paste(_ sender: Any?) { pane?.pasteFromClipboard() }
+    @objc func pasteMovingItems(_ sender: Any?) { pane?.pasteFromClipboard(move: true) }
+
     /// Clicking a column (or tabbing into one) makes one of the browser's own tables first responder:
     /// that also makes this the active pane, at once, before the click is handled.
     private var focusObservation: NSKeyValueObservation?

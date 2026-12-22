@@ -10,7 +10,7 @@ extension NSPasteboard.PasteboardType {
     static let shellpaneEntries = NSPasteboard.PasteboardType("app.shellpane.entries")
 }
 
-/// What ⌘C put on the clipboard, so ⌘V in a pane can copy it (local files also go on the
+/// What ⌘C or ⌘X put on the clipboard, so ⌘V in a pane can copy or move it (local files also go on the
 /// general pasteboard as file URLs, so pasting in Finder works too).
 @MainActor
 final class AppClipboard {
@@ -18,12 +18,23 @@ final class AppClipboard {
     var entries: [FileEntry] = []
     var location: Location?
     var changeCount = -1
+    /// ⌘X: the next ⌘V moves the items instead of copying them, once.
+    var isCut = false
+}
+
+/// The pane commands a file view answers in the responder chain (Edit ▸ Cut, Paste, Move Items Here), so
+/// the menu items work in the list, icons and columns, and stay off while a text field has the keyboard.
+@MainActor @objc protocol PaneClipboardCommands {
+    func cut(_ sender: Any?)
+    func copy(_ sender: Any?)
+    func paste(_ sender: Any?)
+    func pasteMovingItems(_ sender: Any?)
 }
 
 // MARK: - File operations (F07) and clipboard
 
 extension PaneViewController {
-    func copyToClipboard() {
+    func copyToClipboard(cut: Bool = false) {
         let selected = selectedEntries
         guard !selected.isEmpty else { NSSound.beep(); return }
         let pb = NSPasteboard.general
@@ -36,18 +47,32 @@ extension PaneViewController {
         AppClipboard.shared.entries = selected
         AppClipboard.shared.location = location
         AppClipboard.shared.changeCount = pb.changeCount
-        flash(selected.count == 1 ? "Copied “\(selected[0].name)”. Paste with ⌘V in the other pane."
-                                  : "Copied \(selected.count) items. Paste with ⌘V in the other pane.")
+        AppClipboard.shared.isCut = cut
+        let what = selected.count == 1 ? "“\(selected[0].name)”" : "\(selected.count) items"
+        flash(cut ? "Cut \(what). Paste with ⌘V in another folder to move it there."
+                  : "Copied \(what). Paste with ⌘V in the other pane, or ⌥⌘V to move.")
     }
 
-    func pasteFromClipboard() {
+    /// ⌘V copies what's on the clipboard here; after ⌘X, or with `move` (⌥⌘V), it moves it instead.
+    func pasteFromClipboard(move: Bool = false) {
         guard acceptsNewItems() else { return }
         let pb = NSPasteboard.general
         let clip = AppClipboard.shared
         if pb.changeCount == clip.changeCount, let source = clip.location, !clip.entries.isEmpty {
-            startTransfer(.copy, clip.entries, from: source, into: location)
+            let moving = move || clip.isCut
+            if moving, source.ops.identity == location.ops.identity,
+               clip.entries.allSatisfy({ RemotePath.parent($0.path) == location.path }) {
+                NSSound.beep()   // already here: nothing to move
+                return
+            }
+            startTransfer(moving ? .move : .copy, clip.entries, from: source, into: location)
+            if moving {
+                // Moved items aren't where the clipboard says any more.
+                clip.entries = []
+                clip.isCut = false
+            }
         } else if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            startTransfer(.copy, Self.localEntries(urls), from: .local("/"), into: location)
+            startTransfer(move ? .move : .copy, Self.localEntries(urls), from: .local("/"), into: location)
         } else {
             NSSound.beep()
         }
@@ -321,6 +346,7 @@ extension PaneViewController: NSMenuDelegate {
             menu.addItem(.separator())
             add("Copy to Other Pane", #selector(menuCopyToOther), String(UnicodeScalar(NSF5FunctionKey)!))
             add("Move to Other Pane", #selector(menuMoveToOther), String(UnicodeScalar(NSF6FunctionKey)!))
+            add("Cut", #selector(menuClipboardCut), "x", .command)
             add("Copy", #selector(menuClipboardCopy), "c", .command)
             menu.addItem(.separator())
             add("Rename…", #selector(menuRename), "\r", enabled: selected.count == 1)
@@ -342,6 +368,8 @@ extension PaneViewController: NSMenuDelegate {
             menu.addItem(others)
         }
         add("Paste", #selector(menuPaste), "v", .command)
+        add("Move Items Here", #selector(menuPasteMoving), "v", [.command, .option])
+        menu.items.last?.isAlternate = true   // shown in place of Paste while ⌥ is held, as in Finder
         add(selected.isEmpty ? "Copy Folder Path" : "Copy Path", #selector(copyPath(_:)), "c", [.command, .option])
         if selected.count == 1, selected[0].isDirectory {
             add("Add to Favorite Folders", #selector(menuAddBookmark))
@@ -357,7 +385,9 @@ extension PaneViewController: NSMenuDelegate {
     @objc private func menuCopyToOther() { delegate?.paneRequestsCopyToOtherPane(self) }
     @objc private func menuMoveToOther() { delegate?.paneRequestsMoveToOtherPane(self) }
     @objc private func menuClipboardCopy() { copyToClipboard() }
+    @objc private func menuClipboardCut() { copyToClipboard(cut: true) }
     @objc private func menuPaste() { pasteFromClipboard() }
+    @objc private func menuPasteMoving() { pasteFromClipboard(move: true) }
     @objc private func menuRename() { renameSelected() }
     @objc private func menuDelete() { deleteSelected() }
     @objc private func menuReload() { reload() }
