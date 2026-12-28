@@ -7,7 +7,7 @@
   <a href="https://github.com/tfcoelho/shellpane/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tfcoelho/shellpane?include_prereleases&style=flat&color=4fd1b4"></a>
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-c9a227?style=flat"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-informational?style=flat&logo=apple&logoColor=white">
-  <img alt="Windows 10 and 11 (beta)" src="https://img.shields.io/badge/Windows-10%20%2B%2011%20beta-informational?style=flat">
+  <img alt="Windows 10 and 11 (beta)" src="https://img.shields.io/badge/Windows-10%20%2B%2011%20beta-informational?style=flat&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat&logo=swift&logoColor=white">
   <img alt="Apple silicon and Intel" src="https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-supported-2ea44f?style=flat">
   <img alt="No analytics" src="https://img.shields.io/badge/Analytics-none-8a8a92?style=flat">
