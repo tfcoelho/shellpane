@@ -19,7 +19,7 @@ export const EndScene = () => {
       }}>
         If <span style={{fontFamily: MONO, color: TEAL}}>ssh</span> works, Shellpane works.
       </div>
-      <div style={{fontFamily, fontSize: 30, color: MUTED, opacity: small}}>For macOS 14 and later</div>
+      <div style={{fontFamily, fontSize: 30, color: MUTED, opacity: small}}>For Mac and Windows</div>
     </AbsoluteFill>
   );
 };

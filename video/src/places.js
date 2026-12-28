@@ -16,7 +16,7 @@ export const PLACES = {
   // Arranging panes: the toolbar, the third pane's path bar, the bottom edge.
   newPane: pt(872, 25),
   transfer: pt(913, 25),
-  thirdPathBar: pt(1045, 67),
+  thirdPathBar: pt(1102, 67),   // the empty part, after the ↑ button, the host and "… › a…"
   bottomEdge: pt(690, 702),
   // Two on top, one below: a file on the Mac, the bottom pane in the picker, and where the file lands.
   releaseNotes: pt(300, 314),

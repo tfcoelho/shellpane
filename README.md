@@ -7,22 +7,28 @@
   <a href="https://github.com/tfcoelho/shellpane/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tfcoelho/shellpane?include_prereleases&style=flat&color=4fd1b4"></a>
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-c9a227?style=flat"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-informational?style=flat&logo=apple&logoColor=white">
+  <img alt="Windows 10 and 11 (beta)" src="https://img.shields.io/badge/Windows-10%20%2B%2011%20beta-informational?style=flat">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat&logo=swift&logoColor=white">
   <img alt="Apple silicon and Intel" src="https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-supported-2ea44f?style=flat">
   <img alt="No analytics" src="https://img.shields.io/badge/Analytics-none-8a8a92?style=flat">
 </p>
 
-**The Mac file manager for people who live in SSH.** Up to six panes, your Mac on one side and your servers on the
-other. If `ssh yourserver` works in Terminal, it works in Shellpane: it runs your Mac's own `/usr/bin/ssh`,
-so your `~/.ssh/config`, keys, agent (1Password, Secretive…), jump hosts and `known_hosts` just work.
+**The file manager for people who live in SSH, for Mac and Windows.** Up to six panes, your computer on one side and
+your servers on the other. If `ssh yourserver` works in your terminal, it works in Shellpane: it runs your computer's
+own ssh (`/usr/bin/ssh` on a Mac, the built-in OpenSSH on Windows), so your `~/.ssh/config`, keys, agent (1Password,
+Secretive…), jump hosts and `known_hosts` just work.
 
 https://github.com/user-attachments/assets/ffaac46b-b1fd-42e7-ad3a-ff965989ada8
 
-**[Download for Mac](https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane.dmg)** ·
-[Website](https://tfcoelho.github.io/shellpane/) · free and open source (MIT) · macOS 14 or later, Apple silicon and Intel
+**[Download for Mac](https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane.dmg)** (macOS 14 or
+later, Apple silicon and Intel) · **[Download for Windows](https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane-windows-x64.zip)** (beta, Windows 10 and 11, 64-bit) ·
+[Website](https://tfcoelho.github.io/shellpane/) · free and open source (MIT)
 
-> **First launch:** Shellpane isn't notarised by Apple yet, so macOS asks the first time. Click **Done**, then
-> **System Settings › Privacy & Security › Open Anyway**. Once. Or build it yourself (below).
+> **First launch on a Mac:** Shellpane isn't notarised by Apple yet, so macOS asks the first time. Click **Done**,
+> then **System Settings › Privacy & Security › Open Anyway**. Once. Or build it yourself (below).
+>
+> **On Windows:** unzip the whole folder anywhere and run `Shellpane.exe`; nothing to install. The app isn't
+> signed yet, so SmartScreen may say "Windows protected your PC": click **More info › Run anyway**. Once.
 
 ## What it does
 
@@ -34,9 +40,13 @@ https://github.com/user-attachments/assets/ffaac46b-b1fd-42e7-ad3a-ff965989ada8
   edge, like VS Code. Transfer dims the app and leaves lit the panes that can take the files: click one or press its number.
 - **Keyboard first.** Space marks files, F5 copies to the other pane, F6 moves, F4 edits on the server, `/`
   filters, ⌘F finds names in the folder and every folder below it (on a server too, with `*` and `?`), → and ←
-  open folders in place, ⌘L types a path, ⌘+ and ⌘- make files bigger or smaller.
+  open folders in place, ⌘L types a path, ⌘+ and ⌘- make files bigger or smaller. Typing a name jumps to it,
+  and Help › Keyboard Shortcuts (⌘/) lists every key.
 - **Errors you can act on.** ssh's own words, plus a button that copies the same login as `ssh -v`.
 - **Safe by default.** A changed host key is a hard stop. Passwords live in your Keychain.
+- **Files the way you'd expect.** Cut, copy and paste (⌥⌘V moves), Duplicate even on a server, New File, a
+  Permissions column, drag and drop in every view and onto the path bar's folders and tabs, an Up button in every
+  pane, and a path bar whose "…" lists the folders it hides.
 - **And the rest:** tabs, list, icon and column views, a transfer queue you can pause, folder sync with a
   preview, edit server files in your own editor, Open in Terminal (Terminal, iTerm, Ghostty, Warp).
 
@@ -44,8 +54,11 @@ No analytics, no tracking: Shellpane makes no network connections other than the
 
 ## Windows
 
-A Windows version lives in [`windows/`](windows/README.md): the same idea (Windows' own OpenSSH, your
-`~/.ssh/config`, keys and agent), built with .NET and Avalonia, sharing this app's database schema and backup format.
+**[Download for Windows](https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane-windows-x64.zip)** (beta). The same idea (Windows' own OpenSSH, your `~/.ssh/config`, keys
+and agent) in an app that looks and works like File Explorer, with the commander keys as a switch. Built with .NET
+and Avalonia in [`windows/`](windows/README.md), sharing this app's database schema and backup format, so a server
+list exported on a Mac imports on Windows and the other way round. Needs 64-bit Windows 10 (1809 or later) or
+Windows 11 with the OpenSSH Client, which recent versions have on by default.
 
 ## Build from source
 
@@ -76,9 +89,24 @@ e2e/run.sh                         # end-to-end self-test against a throwaway lo
 
 ## Making a release
 
-1. `scripts/bundle.sh && scripts/make-dmg.sh`
-2. On GitHub: **Releases › Draft a new release**, tag it (`v0.1.0`), and attach `build/Shellpane.dmg`.
-   Keep that file name: the website's Download button always fetches the latest release's `Shellpane.dmg`.
+One release carries both apps. Pick the version (`0.4.0` below) and use it in both places.
+
+1. **Version.** Set `<Version>` in `windows/Directory.Build.props` and push it.
+2. **Mac:** `VERSION=0.4.0 scripts/bundle.sh && scripts/make-dmg.sh` → `build/Shellpane.dmg`.
+   (Without `VERSION`, the app says 0.1.0.)
+3. **Windows:** build it on a real Windows machine, where the workflow also checks that `Shellpane.exe` starts:
+   ```sh
+   gh workflow run windows.yml --ref main
+   gh run watch
+   gh run download <run-id> -n Shellpane-windows-x64 -D build/windows
+   (cd build/windows && zip -qr ../Shellpane-windows-x64.zip .)
+   ```
+   Or, with the .NET 8 SDK: `cd windows && ./build.sh` → `windows/dist/Shellpane-windows-x64.zip` (not checked on Windows).
+4. **Release:** `gh release create v0.4.0 build/Shellpane.dmg build/Shellpane-windows-x64.zip --title "Shellpane 0.4.0 beta" --draft`,
+   write the notes, then publish it on GitHub.
+
+Keep the two file names, `Shellpane.dmg` and `Shellpane-windows-x64.zip`: the website's and this README's Download
+links always fetch them from the latest release.
 
 ## Contributing
 

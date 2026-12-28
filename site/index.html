@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shellpane</title>
-<meta name="description" content="The Mac file manager for people who live in SSH. If ssh works in Terminal, it works in Shellpane, and you never need the mouse.">
+<meta name="description" content="The file manager for people who live in SSH, for Mac and Windows. If ssh works in your terminal, it works in Shellpane, and you never need the mouse.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -164,20 +164,21 @@ footer a { color: var(--text-muted); }
 
 <main>
   <div class="hero wrap">
-    <h1>The Mac file manager for people who live in SSH.</h1>
-    <p class="lede">If <code>ssh yourserver</code> works in Terminal, it works in Shellpane. Your config, keys, agent and jump hosts, with nothing to set up. And you never need the mouse.</p>
+    <h1>The file manager for people who live in SSH.</h1>
+    <p class="lede">If <code>ssh yourserver</code> works in your terminal, it works in Shellpane. Your config, keys, agent and jump hosts, with nothing to set up. And you never need the mouse.</p>
     <div class="actions">
-      <!-- The newest release's disk image, from GitHub Releases. -->
+      <!-- The newest release's files, from GitHub Releases. Each release must keep these two file names. -->
       <a class="button" href="https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane.dmg">Download for Mac</a>
+      <a class="button" href="https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane-windows-x64.zip">Download for Windows</a>
       <a class="button secondary" href="https://github.com/tfcoelho/shellpane">View on GitHub</a>
     </div>
-    <p class="fine">Free and open source · macOS 14 or later · Apple silicon and Intel</p>
+    <p class="fine">Free and open source · macOS 14 or later, Apple silicon and Intel · Windows 10 and 11, 64-bit (beta)</p>
   </div>
 
   <!-- The launch video (video/, rendered with Remotion from the real app). Its edges are #0c0d0f, the
        band's colour, so it sits in the page with no visible border in light or dark. -->
   <div class="film">
-    <video src="assets/shellpane_v.0.3.mp4" poster="assets/shellpane-poster.jpg" width="1920" height="1080"
+    <video src="assets/shellpane_v.0.4.mp4" poster="assets/shellpane-poster.jpg" width="1920" height="1080"
            autoplay muted loop playsinline preload="metadata"
            aria-label="Shellpane: a sidebar of servers in their own colours and icons, then adding a server called Client shop, picking pink and a cart icon, and it appearing in the sidebar, connected."></video>
   </div>
@@ -208,7 +209,7 @@ footer a { color: var(--text-muted); }
         </li>
         <li>
           <h3>Click one.</h3>
-          <p>Shellpane runs your Mac's own <code>ssh</code>, the same program Terminal uses, so it logs in the same way.</p>
+          <p>Shellpane runs your computer's own <code>ssh</code>, the same program your terminal uses, so it logs in the same way.</p>
         </li>
         <li>
           <h3>Work from the keyboard.</h3>
@@ -224,7 +225,7 @@ footer a { color: var(--text-muted); }
       <div class="features">
         <div>
           <h3>It's your ssh.</h3>
-          <p>Shellpane drives <code>/usr/bin/ssh</code>: your <code>~/.ssh/config</code> with its aliases, <code>IdentityFile</code>, <code>ProxyJump</code>, <code>Include</code> and <code>Match</code>, the agent your Terminal uses, <code>known_hosts</code> and passphrase-protected keys.</p>
+          <p>Shellpane drives <code>/usr/bin/ssh</code> on a Mac and Windows' built-in OpenSSH on a PC: your <code>~/.ssh/config</code> with its aliases, <code>IdentityFile</code>, <code>ProxyJump</code>, <code>Include</code> and <code>Match</code>, the agent your Terminal uses, <code>known_hosts</code> and passphrase-protected keys.</p>
         </div>
         <div>
           <h3>Your shell's agent, even from the Dock.</h3>
@@ -246,14 +247,17 @@ footer a { color: var(--text-muted); }
 
       <h3 class="sub">And everything you'd expect</h3>
       <ul class="also">
-        <li>Two panes, tabs, list, icon and column views, back and forward</li>
-        <li>Copy and move between Mac and server, or server and server, by keys, drag and drop or <kbd>⌘C</kbd> <kbd>⌘V</kbd></li>
+        <li>Up to six panes, tabs, list, icon and column views, back and forward, an Up button in every pane</li>
+        <li>Find files by name in a folder and every folder below it, on your Mac or a server, with <code>*</code> and <code>?</code> (<kbd>⌘F</kbd>)</li>
+        <li>Copy and move between Mac and server, or server and server, by keys, drag and drop (onto the path bar and tabs too) or <kbd>⌘C</kbd> <kbd>⌘X</kbd> <kbd>⌘V</kbd></li>
+        <li>Duplicate a file or folder, even on a server, and make a new empty file</li>
         <li>A transfer queue you can pause, reorder and retry</li>
         <li>Folder sync with a preview of every add, update and delete before anything happens</li>
         <li>Edit a server file in your own editor. Each save uploads, and Shellpane won't overwrite a copy someone else changed meanwhile</li>
         <li>Open in Terminal, iTerm, Ghostty or Warp at the folder you're in</li>
         <li>Saved servers in groups, passwords and passphrases in your Keychain</li>
-        <li>File info and permissions, an operation log, bandwidth limits</li>
+        <li>A permissions column, file info with editable permissions, an operation log, bandwidth limits</li>
+        <li>Every shortcut in one window: Help › Keyboard Shortcuts (<kbd>⌘/</kbd>)</li>
         <li>Export and import your server list</li>
       </ul>
     </div>
@@ -277,6 +281,10 @@ footer a { color: var(--text-muted); }
   <section id="faq">
     <div class="wrap narrow faq">
       <h2>Questions</h2>
+      <details>
+        <summary>Is there a Windows version?</summary>
+        <p>Yes, in beta. It runs Windows' built-in OpenSSH with your <code>.ssh\config</code>, keys and agent, looks and works like File Explorer, and has the same commander keys as a switch. Unzip it anywhere and run <code>Shellpane.exe</code>: nothing to install. A server list exported on a Mac imports on Windows, and the other way round.</p>
+      </details>
       <details>
         <summary>Why isn't it in the Mac App Store?</summary>
         <p>App Store apps are sandboxed, and a sandboxed app can't run your Mac's <code>ssh</code> or read <code>~/.ssh</code>. Being your ssh is the point of Shellpane, so it's distributed directly, from GitHub.</p>
@@ -306,12 +314,16 @@ footer a { color: var(--text-muted); }
         <p>Until it's notarised by Apple, macOS asks the first time. Click Done, then open System Settings › Privacy &amp; Security, scroll down and click Open Anyway. You only do this once. Or build it yourself from the source.</p>
       </details>
       <details>
+        <summary>Why does Windows say it protected my PC?</summary>
+        <p>SmartScreen doesn't know the app yet, because it isn't signed. Click More info, then Run anyway. You only do this once.</p>
+      </details>
+      <details>
         <summary>I'm coming from another SFTP app. Can I bring my servers?</summary>
-        <p>Your <code>~/.ssh/config</code> hosts appear on first launch. Other saved servers can be added once with the Connect form, and from then on you can export and import Shellpane's list between Macs.</p>
+        <p>Your <code>~/.ssh/config</code> hosts appear on first launch. Other saved servers can be added once with the Connect form, and from then on you can export and import Shellpane's list between computers, Mac or Windows.</p>
       </details>
       <details>
         <summary>What do I need?</summary>
-        <p>macOS 14 or later, on an Apple silicon or Intel Mac.</p>
+        <p>On a Mac: macOS 14 or later, Apple silicon or Intel. On a PC: 64-bit Windows 10 (1809 or later) or Windows 11, with the OpenSSH Client, which recent versions have on by default.</p>
       </details>
     </div>
   </section>
@@ -322,6 +334,7 @@ footer a { color: var(--text-muted); }
       <p>Free and open source. No account, nothing to set up.</p>
       <div class="actions">
         <a class="button" href="https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane.dmg">Download for Mac</a>
+        <a class="button" href="https://github.com/tfcoelho/shellpane/releases/latest/download/Shellpane-windows-x64.zip">Download for Windows</a>
         <a class="button secondary" href="https://github.com/tfcoelho/shellpane">View on GitHub</a>
       </div>
     </div>
